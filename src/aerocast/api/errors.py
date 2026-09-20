@@ -1,0 +1,108 @@
+"""Custom exceptions and the single error envelope every failure is rendered into.
+
+The envelope is ``{"error": {"code": str, "message": str, "detail": dict | null}}``
+as required by the design spec. Nothing else in the codebase builds an error body.
+"""
+
+from __future__ import annotations
+
+from http import HTTPStatus
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+
+class ErrorBody(BaseModel):
+    """The inner object of the error envelope."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    message: str
+    detail: dict[str, Any] | None = None
+
+
+class ErrorEnvelope(BaseModel):
+    """The single response shape for every error returned by the service."""
+
+    model_config = ConfigDict(frozen=True)
+
+    error: ErrorBody
+
+    @classmethod
+    def from_parts(
+        cls, *, code: str, message: str, detail: dict[str, Any] | None = None
+    ) -> ErrorEnvelope:
+        """Build an envelope from its three parts.
+
+        Args:
+            code: Stable, machine-readable error identifier.
+            message: Human-readable description, safe to show a caller.
+            detail: Optional structured context.
+
+        Returns:
+            The populated envelope.
+        """
+        return cls(error=ErrorBody(code=code, message=message, detail=detail))
+
+
+class AerocastError(Exception):
+    """Base class for every error this service raises deliberately.
+
+    Subclasses set ``code`` and ``status_code``; a single handler in
+    ``aerocast.api.middleware`` turns any instance into the error envelope.
+    """
+
+    code: str = "internal_error"
+    status_code: HTTPStatus = HTTPStatus.INTERNAL_SERVER_ERROR
+
+    def __init__(self, message: str, *, detail: dict[str, Any] | None = None) -> None:
+        """Store the message and optional structured detail.
+
+        Args:
+            message: Human-readable description, safe to show a caller.
+            detail: Optional structured context attached to the envelope.
+        """
+        super().__init__(message)
+        self.message = message
+        self.detail = detail
+
+
+class NotFoundError(AerocastError):
+    """A requested resource does not exist."""
+
+    code = "not_found"
+    status_code = HTTPStatus.NOT_FOUND
+
+
+class UnauthorizedError(AerocastError):
+    """The caller supplied no credential, or the wrong one."""
+
+    code = "unauthorized"
+    status_code = HTTPStatus.UNAUTHORIZED
+
+
+class ValidationFailedError(AerocastError):
+    """The request body was well-formed but semantically unacceptable."""
+
+    code = "validation_failed"
+    status_code = HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+class ServiceUnavailableError(AerocastError):
+    """A dependency the request needs is unreachable."""
+
+    code = "service_unavailable"
+    status_code = HTTPStatus.SERVICE_UNAVAILABLE
+
+
+def envelope_for(error: AerocastError) -> ErrorEnvelope:
+    """Render an :class:`AerocastError` into the error envelope.
+
+    Args:
+        error: The exception to render.
+
+    Returns:
+        The envelope carrying the error's code, message and detail.
+    """
+    return ErrorEnvelope.from_parts(code=error.code, message=error.message, detail=error.detail)

@@ -1,0 +1,14 @@
+# Declared runtime dependencies (unpinned). Source of truth for requirements.txt.
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+structlog
+prometheus-client
+sqlalchemy
+alembic
+psycopg[binary]
+redis
+httpx
+onnxruntime
+numpy

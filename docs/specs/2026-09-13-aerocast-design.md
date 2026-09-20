@@ -1,0 +1,314 @@
+# aerocast — Design Spec
+
+**Date:** 2026-09-13
+**Status:** Approved for implementation
+**Owner:** Maulik Singh Bisht
+
+---
+
+## 1. Purpose
+
+Take the published ST-GAT-Transformer-BiLSTM Delhi AQI forecasting model and run it as a deployed, monitored, continuously-operating inference service.
+
+The research repo (`delhi-aqi-forecasting`) trains the model and produces artifacts. This repo consumes those artifacts and serves them. The two never share code or file paths.
+
+### Success criteria
+
+- Service is publicly reachable and stays up without manual intervention.
+- Fresh observations are ingested daily; a new 7-day forecast is produced daily.
+- README reports measured p50/p95 latency, throughput, image size, and a before/after inference optimization table with real numbers.
+- CI blocks merge on lint, types, tests, and model-parity checks.
+- Drift on incoming features is detected automatically and visible on a dashboard.
+
+### Non-goals
+
+- No training, retraining, or hyperparameter work in this repo.
+- No user accounts, auth beyond a shared internal token, or multi-tenancy.
+- No frontend beyond a minimal read-only page (optional, Phase 8).
+- No Kubernetes. Single Fly.io machine.
+
+---
+
+## 2. Upstream artifact contract
+
+Phase 0 runs in `delhi-aqi-forecasting`, not here. It produces a GitHub Release containing:
+
+| Artifact | Description |
+|---|---|
+| `aqi_model.onnx` | Exported vectorized model, opset 17 |
+| `A0_static.npy` | Static geographic adjacency, 10×10 float32 |
+| `scaler.json` | Per-feature mean/std used at training time |
+| `dataset_info.json` | `n_stations`, `n_features`, `window`, `horizon`, station ID→name map |
+| `baseline_stats.json` | Per-feature training distribution: mean, std, and 10-bin histogram edges + counts, for drift comparison |
+| `parity_fixture.npz` | One real input window and the reference PyTorch output, for the parity test |
+| `SHA256SUMS` | Checksums for all of the above |
+
+`aerocast` pins a release tag in `models/manifest.json` and downloads by URL at Docker build time, verifying checksums. Artifacts are never committed to this repo.
+
+### Phase 0 tasks (upstream, done by hand)
+
+1. Copy `checkpoints/best_model.pth`, `A0_static.npy`, `processed/dataset_info.json`, and the scaler out of the local working folder.
+2. Vectorize `STGATTransformerBiLSTM.forward`:
+   - Fold `W` into the batch dimension for the GAT, removing `for t in range(W)`.
+   - Fold `N` into the batch dimension for the transformer encoder and BiLSTM decoder, removing `for n in range(N)`.
+   - Batch the 4 GAT heads into a single grouped linear rather than a `ModuleList` loop.
+3. Assert `torch.allclose(original(x, A0), vectorized(x, A0), atol=1e-5)` on at least 20 random inputs and on one real test window. Do not proceed until this passes.
+4. Benchmark original vs vectorized on CPU, 100 runs, record mean and p95. These numbers go in the aerocast README.
+5. Export to ONNX with static shapes `(1, 30, 10, 7)` and `(10, 10)`. Verify `onnxruntime` output matches PyTorch within `atol=1e-4`.
+6. Generate `baseline_stats.json` from the training split.
+7. Publish the release, record the tag.
+
+> **Known issue to fix while in there:** `GATLayer.forward` masks with `A == 0`, but `A = alpha*A0 + (1-alpha)*sigmoid(Al)` is strictly positive everywhere, so the mask never fires. Either drop the dead mask or threshold `A0` before combining. Whichever you choose, the vectorized model must reproduce the *trained checkpoint's* behaviour, so keep the semantics identical to what was trained and just remove the dead code.
+
+---
+
+## 3. Architecture
+
+```
+GitHub Actions (cron, daily 02:30 IST)
+   │
+   ├─ POST /internal/ingest   → pull yesterday's OpenAQ data
+   ├─ POST /internal/forecast → run inference, store forecast
+   └─ POST /internal/drift    → compare distributions, store result
+                    │
+                    ▼
+      ┌──────────────────────────────────┐
+      │  Fly.io machine (1 shared CPU)   │
+      │  FastAPI + onnxruntime           │
+      │                                  │
+      │  api/       routes, schemas      │
+      │  core/      registry, features,  │
+      │             inference, aqi bands │
+      │  data/      openaq client, repos │
+      │  monitor/   drift, metrics, logs │
+      │  db/        models, migrations   │
+      └───┬────────────┬─────────────┬───┘
+          │            │             │
+     Neon Postgres  Upstash      Grafana Cloud
+     (free tier)    Redis        (Prometheus
+                    (free)        remote-write)
+```
+
+Managed free tiers rather than self-hosted sidecars, because a 256 MB Fly machine cannot hold Postgres, Redis, Prometheus and Grafana alongside the app. This also mirrors how small teams actually deploy.
+
+### Module boundaries
+
+| Module | Responsibility | Depends on |
+|---|---|---|
+| `core/registry.py` | Load and cache the ONNX session, adjacency, scaler, metadata. Expose `version`, `checksum`, `input_schema`. | onnxruntime, filesystem |
+| `core/features.py` | Build a `(1, 30, 10, 7)` array from DB observations. Normalize with the training scaler. Raise on gaps. | repositories |
+| `core/inference.py` | Take a normalized array, run the session, denormalize, return `(7, 10)` with station labels and AQI bands. | registry |
+| `core/aqi.py` | CPCB AQI band mapping. Pure functions. | nothing |
+| `data/openaq.py` | HTTP client for OpenAQ v3. Retries, rate-limit backoff, timeout. | httpx |
+| `data/repositories.py` | All SQL. No SQL anywhere else. | SQLAlchemy |
+| `monitor/drift.py` | PSI and KS against `baseline_stats.json`. Pure functions plus one orchestrator. | repositories |
+
+Rule: `api/` never touches SQLAlchemy or onnxruntime directly. It calls `core/` and `data/`.
+
+---
+
+## 4. Data model
+
+```sql
+stations(
+  id SMALLINT PK,                  -- 0..9, matches model station index
+  openaq_location_id INT UNIQUE,
+  name TEXT, latitude, longitude
+)
+
+observations(
+  station_id SMALLINT FK,
+  obs_date DATE,
+  pm25, pm10, no2, so2, o3, co, aqi  -- REAL, nullable
+  imputed BOOLEAN DEFAULT false,
+  ingested_at TIMESTAMPTZ,
+  PRIMARY KEY (station_id, obs_date)
+)
+
+forecast_runs(
+  id UUID PK,
+  model_version TEXT,
+  generated_at TIMESTAMPTZ,
+  window_start DATE, window_end DATE,
+  inference_ms REAL,
+  status TEXT          -- ok | failed
+)
+
+forecasts(
+  run_id UUID FK,
+  station_id SMALLINT FK,
+  target_date DATE,
+  predicted_aqi REAL,
+  aqi_band TEXT,
+  PRIMARY KEY (run_id, station_id, target_date)
+)
+
+drift_runs(
+  id UUID PK, run_at TIMESTAMPTZ, model_version TEXT,
+  feature TEXT, psi REAL, ks_stat REAL, ks_pvalue REAL, breached BOOLEAN
+)
+```
+
+Migrations via Alembic. No hand-edited schema, ever. Index `observations(obs_date)` and `forecasts(target_date)`.
+
+---
+
+## 5. API
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/health` | none | Liveness. Returns 200 if the process is up. No dependency checks. |
+| GET | `/ready` | none | Readiness. Checks model loaded, Postgres reachable, Redis reachable. 503 if any fail. |
+| GET | `/model-info` | none | Version, SHA256, opset, input schema, training date, published metrics. |
+| GET | `/forecast` | none | Latest stored forecast. Optional `?station=` and `?date=`. Redis-cached. |
+| GET | `/forecast/history` | none | Past forecasts for a target date range, for comparing prediction vs actual. |
+| POST | `/predict` | none | Caller supplies a full `(30, 10, 7)` window. Runs real inference. Rate-limited. |
+| GET | `/metrics` | none | Prometheus exposition. |
+| POST | `/internal/ingest` | bearer | Pull and upsert observations for a date range. |
+| POST | `/internal/forecast` | bearer | Run daily inference, persist a `forecast_run`. |
+| POST | `/internal/drift` | bearer | Run drift checks, persist results. |
+
+### Contracts
+
+All request and response bodies are Pydantic v2 models. `/predict` validates:
+- exact shape `(30, 10, 7)`
+- all values finite
+- each feature within a configured plausible range, rejecting with 422 and naming the offending index
+
+Errors use a single envelope: `{"error": {"code": str, "message": str, "detail": dict | null}}`. A `X-Request-ID` header is echoed on every response and included in every log line.
+
+### Caching
+
+`GET /forecast` caches on key `forecast:{latest_run_id}:{station|all}` with a 6-hour TTL. Cache is invalidated by the daily forecast job writing a new `run_id`, so stale reads are structurally impossible rather than TTL-dependent.
+
+---
+
+## 6. Drift detection
+
+Nightly, over the trailing 30 days of observations, per feature:
+
+- **PSI** against the binned training baseline. Breach at PSI > 0.2.
+- **Two-sample KS** against the baseline sample. Breach at p < 0.01.
+
+Results persist to `drift_runs` and set the Prometheus gauges `aerocast_drift_psi{feature}` and `aerocast_drift_breached{feature}`. Grafana alerts when any feature breaches on two consecutive runs.
+
+The baseline is computed once from the training split and versioned with the model. If the model version changes, the baseline changes with it.
+
+---
+
+## 7. Observability
+
+**Metrics** (prometheus-client, exposed at `/metrics`, scraped via Grafana Cloud remote-write):
+
+- `aerocast_http_requests_total{method,path,status}`
+- `aerocast_http_request_duration_seconds{path}` — histogram
+- `aerocast_inference_duration_seconds` — histogram
+- `aerocast_cache_events_total{result=hit|miss}`
+- `aerocast_ingestion_last_success_timestamp`
+- `aerocast_forecast_last_success_timestamp`
+- `aerocast_model_info{version,checksum}` — gauge fixed at 1
+- `aerocast_drift_psi{feature}`
+
+**Logging:** structlog, JSON to stdout, every line carrying `request_id`, `path`, `status`, `duration_ms`. No print statements anywhere.
+
+**Dashboard:** one Grafana board with request rate, p50/p95/p99 latency, error rate, cache hit ratio, inference latency, hours since last successful ingest, and drift PSI per feature.
+
+---
+
+## 8. Configuration
+
+Pydantic `Settings` reading from environment only. No config files, no defaults for secrets, fail fast at startup if a required variable is missing.
+
+```
+DATABASE_URL, REDIS_URL, OPENAQ_API_KEY, INTERNAL_TOKEN,
+MODEL_RELEASE_TAG, LOG_LEVEL, ENVIRONMENT
+```
+
+Local dev uses `.env` (gitignored) plus `.env.example` (committed, no values). Production uses `fly secrets`. CI uses GitHub Actions secrets.
+
+---
+
+## 9. Testing strategy
+
+Four tiers, all run by `make validate`.
+
+**Tier 1 — unit.** Pure logic with no I/O: AQI band mapping, scaler round-trip, feature-window assembly from fixture rows, gap detection, PSI and KS math against hand-computed values. Fast, no containers.
+
+**Tier 2 — integration.** FastAPI `TestClient` against a real ephemeral Postgres (testcontainers) and `fakeredis`. Covers every endpoint, the error envelope, auth on internal routes, readiness failure modes, and Alembic `upgrade head` followed by `downgrade base`.
+
+**Tier 3 — model parity.** Loads `parity_fixture.npz` and asserts the served ONNX output matches the stored reference within `atol=1e-4`. This is the test that catches a bad export or a wrong scaler.
+
+CI has no access to the real model artifact at test time. So the repo commits a small randomly-initialized ONNX model with the same input and output signature plus its own generated fixture, under `tests/fixtures/`. Tier 3 runs against the dummy in CI and against the real artifact in a separate job that downloads the release. Both must pass.
+
+**Tier 4 — deploy smoke.** After deploy, CI polls `/ready` and `/model-info` and fails the workflow if the reported model version does not match `models/manifest.json`.
+
+External HTTP is always mocked with `respx`. The OpenAQ API is never called in tests.
+
+Coverage gate: 85% on `core/`, `data/`, `monitor/`. No gate on `api/` wiring.
+
+---
+
+## 10. CI/CD
+
+`.github/workflows/ci.yml`, on every push and PR:
+
+1. `ruff check` and `ruff format --check`
+2. `mypy --strict` on `src/`
+3. `pytest` tiers 1–3 with coverage gate
+4. `docker build` and report image size
+5. Alembic up/down against ephemeral Postgres
+
+`.github/workflows/deploy.yml`, on push to `main` after CI passes: build, push, `flyctl deploy`, then tier 4 smoke. Rollback is `flyctl releases rollback`.
+
+`.github/workflows/daily.yml`, cron: calls the three internal endpoints in order, fails loudly if any returns non-2xx.
+
+Branch protection on `main`: no direct pushes, CI required. Work happens on branches and merges by PR even though it is a solo project. Conventional commits.
+
+---
+
+## 11. Load testing
+
+Locust, in `loadtest/`. Two scenarios:
+
+- **Read path:** `GET /forecast` at increasing concurrency until p95 exceeds 500 ms. Reports RPS and cache hit ratio.
+- **Inference path:** `POST /predict` with a valid window, measuring inference-bound throughput on a single shared CPU.
+
+Results table goes in the README with the machine spec stated, alongside the Phase 0 before/after optimization numbers. Never report a number that was not measured.
+
+---
+
+## 12. Documentation
+
+- `README.md` — what it is, architecture diagram, three-command local setup, live URL, measured performance tables, link to the research repo and the paper.
+- `docs/adr/` — short records for: managed services over self-hosted, ONNX over TorchScript, sync SQLAlchemy over async, daily batch plus on-demand split, dummy-model testing strategy.
+- `PROJECT_GUIDE.md` — plain-language walkthrough of how the system works, same style as codelens.
+
+---
+
+## 13. Build phases
+
+| Phase | Deliverable | Done gate |
+|---|---|---|
+| 0 | Upstream artifacts + release (manual, in the AQI repo) | Parity assertion passes, release published |
+| 1 | Repo skeleton, config, Makefile, Dockerfile, CI, `/health` | `make validate` green, CI green, image builds |
+| 2 | DB models, Alembic, repositories, tier 1+2 tests | Migrations up/down clean |
+| 3 | Registry, inference, `/predict`, `/model-info`, parity tests | Tier 3 green against dummy and real artifact |
+| 4 | OpenAQ client, ingestion, daily forecast job, `/forecast` | Real data ingested locally, forecast persisted |
+| 5 | Redis cache, Prometheus metrics, structured logging | Cache hit ratio visible in `/metrics` |
+| 6 | Drift detection and gauges | Drift run persists and appears on dashboard |
+| 7 | Fly deploy, Grafana Cloud, cron workflow | Live URL responds, dashboard populated, cron runs |
+| 8 | Load tests, README numbers, ADRs, guide | README contains only measured figures |
+
+Estimated 3–4 weeks part-time.
+
+---
+
+## 14. Risks
+
+| Risk | Mitigation |
+|---|---|
+| ONNX export fails on `nn.TransformerEncoder` with `norm_first` | Fall back to opset 18, or export encoder layers manually. Decide in Phase 0 before any aerocast work starts. |
+| Fly free tier OOM on model load | Model is ~3 MB; onnxruntime image target is under 400 MB. Measure in Phase 1 and drop to a quantized int8 export if needed. |
+| OpenAQ v3 rate limits or station gaps | Client backs off and retries. Ingestion is idempotent and supports backfill by date range. Gaps are forward-filled and flagged with `imputed=true`, and the feature builder refuses to predict if more than 3 of the 30 days are imputed. |
+| Free-tier Postgres or Redis sleeps | `/ready` reports the dependency as down rather than the app crashing. Daily cron wakes them. |
+| Windows dev machine, Linux CI and prod | `.gitattributes` forces LF. `make.ps1` mirrors the Makefile. Docker Desktop required locally for tier 2 tests and the image build. All paths via `pathlib`. |

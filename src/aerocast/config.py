@@ -1,0 +1,75 @@
+"""Application settings, read from the environment only.
+
+Secrets never have defaults: a missing required variable raises at construction
+time so the process fails fast at startup rather than midway through a request.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
+Environment = Literal["development", "staging", "production"]
+
+
+class Settings(BaseSettings):
+    """Runtime configuration sourced from environment variables.
+
+    Raises:
+        pydantic.ValidationError: if a required variable is missing or a value
+            falls outside its permitted set.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+        # `model_release_tag` would otherwise collide with pydantic's reserved
+        # `model_` namespace and emit a warning.
+        protected_namespaces=(),
+    )
+
+    database_url: SecretStr
+    redis_url: SecretStr
+    openaq_api_key: SecretStr
+    internal_token: SecretStr
+    model_release_tag: str
+
+    log_level: LogLevel = "INFO"
+    environment: Environment = "development"
+
+    service_name: Annotated[str, Field(min_length=1)] = "aerocast"
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _normalize_log_level(cls, value: object) -> object:
+        """Accept ``debug`` as readily as ``DEBUG`` from the environment."""
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _normalize_environment(cls, value: object) -> object:
+        """Accept ``Production`` as readily as ``production``."""
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings instance.
+
+    Cached so the environment is read once. Call ``get_settings.cache_clear()``
+    in tests that need to re-read a patched environment.
+
+    Raises:
+        pydantic.ValidationError: if a required variable is missing.
+    """
+    return Settings()

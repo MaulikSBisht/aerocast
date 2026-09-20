@@ -1,0 +1,83 @@
+[project]
+name = "aerocast"
+version = "0.1.0"
+description = "Production inference service for a pre-trained Delhi AQI forecasting model."
+requires-python = ">=3.12,<3.13"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "UP",   # pyupgrade
+    "ANN",  # flake8-annotations
+    "S",    # flake8-bandit
+    "T20",  # flake8-print  -- enforces "log, never print"
+    "PTH",  # flake8-use-pathlib -- enforces pathlib everywhere
+    "RUF",
+]
+ignore = [
+    "ANN401",  # allow typing.Any where a decorator signature demands it
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",    # assert is the point of a test
+    "ANN201",  # test functions need no return annotation beyond None
+]
+"scripts/**" = ["T20"]  # scripts are CLI entry points and may write to stdout
+
+[tool.ruff.lint.isort]
+known-first-party = ["aerocast"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"
+packages = ["aerocast"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["testcontainers.*", "fakeredis.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+]
+markers = [
+    "integration: tier 2 tests requiring Docker (testcontainers)",
+    "parity: tier 3 model parity tests",
+]
+
+[tool.coverage.run]
+source = ["src/aerocast"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]

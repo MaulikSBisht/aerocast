@@ -1,0 +1,11 @@
+# Declared development dependencies (unpinned). Source of truth for requirements-dev.txt.
+-r requirements.in
+pytest
+pytest-cov
+respx
+testcontainers[postgres]
+fakeredis
+ruff
+mypy
+locust
+pre-commit

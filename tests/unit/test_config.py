@@ -1,0 +1,143 @@
+"""Tier 1 unit tests for aerocast.config."""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from aerocast.config import Settings, get_settings
+
+REQUIRED_ENV = {
+    "DATABASE_URL": "postgresql+psycopg://user:pw@localhost:5432/aerocast",
+    "REDIS_URL": "redis://localhost:6379/0",
+    "OPENAQ_API_KEY": "test-openaq-key",
+    "INTERNAL_TOKEN": "test-internal-token",
+    "MODEL_RELEASE_TAG": "model-v1.0.0",
+}
+
+
+@pytest.fixture(autouse=True)
+def _clear_settings_cache() -> None:
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Remove every aerocast variable so no developer .env leaks into a test."""
+    for key in (*REQUIRED_ENV, "LOG_LEVEL", "ENVIRONMENT"):
+        monkeypatch.delenv(key, raising=False)
+    return monkeypatch
+
+
+def test_settings_all_required_vars_present_loads_values(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url.get_secret_value() == REQUIRED_ENV["DATABASE_URL"]
+    assert settings.redis_url.get_secret_value() == REQUIRED_ENV["REDIS_URL"]
+    assert settings.openaq_api_key.get_secret_value() == REQUIRED_ENV["OPENAQ_API_KEY"]
+    assert settings.internal_token.get_secret_value() == REQUIRED_ENV["INTERNAL_TOKEN"]
+    assert settings.model_release_tag == REQUIRED_ENV["MODEL_RELEASE_TAG"]
+
+
+@pytest.mark.parametrize("missing", sorted(REQUIRED_ENV))
+def test_settings_missing_required_var_raises_validation_error(
+    clean_env: pytest.MonkeyPatch, missing: str
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        if key != missing:
+            clean_env.setenv(key, value)
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings(_env_file=None)
+
+    assert missing.lower() in str(excinfo.value).lower()
+
+
+def test_settings_log_level_defaults_to_info(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    assert Settings(_env_file=None).log_level == "INFO"
+
+
+def test_settings_environment_defaults_to_development(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    assert Settings(_env_file=None).environment == "development"
+
+
+def test_settings_lowercase_log_level_is_normalized_to_upper(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+    clean_env.setenv("LOG_LEVEL", "debug")
+
+    assert Settings(_env_file=None).log_level == "DEBUG"
+
+
+def test_settings_invalid_log_level_raises_validation_error(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+    clean_env.setenv("LOG_LEVEL", "CHATTY")
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_settings_invalid_environment_raises_validation_error(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+    clean_env.setenv("ENVIRONMENT", "moon-base")
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_settings_secrets_are_not_exposed_in_repr(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    rendered = repr(Settings(_env_file=None))
+
+    assert REQUIRED_ENV["INTERNAL_TOKEN"] not in rendered
+    assert REQUIRED_ENV["OPENAQ_API_KEY"] not in rendered
+    assert REQUIRED_ENV["DATABASE_URL"] not in rendered
+    assert REQUIRED_ENV["REDIS_URL"] not in rendered
+
+
+def test_get_settings_returns_same_cached_instance(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    assert get_settings() is get_settings()
+
+
+def test_settings_non_string_log_level_is_passed_through_and_rejected(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    with pytest.raises(ValidationError):
+        # type: ignore[arg-type] -- passing a wrong type is the point of this test
+        Settings(_env_file=None, log_level=17)  # type: ignore[arg-type]
+
+
+def test_settings_non_string_environment_is_passed_through_and_rejected(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    with pytest.raises(ValidationError):
+        # type: ignore[arg-type] -- passing a wrong type is the point of this test
+        Settings(_env_file=None, environment=17)  # type: ignore[arg-type]
