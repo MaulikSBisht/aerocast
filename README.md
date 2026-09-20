@@ -7,9 +7,10 @@ The model is trained elsewhere. [`delhi-aqi-forecasting`](https://github.com/Mau
 produces the artifacts; this repo consumes a pinned GitHub Release of them and serves
 predictions. The two never share code or file paths, and nothing here imports torch.
 
-> **Status: Phase 1 of 8 — skeleton.** Configuration, logging, the error envelope,
-> request-ID propagation, `/health`, the container image and CI are in place.
-> Persistence, inference and the remaining endpoints arrive in later phases; see
+> **Status: Phase 2 of 8 — persistence.** On top of the Phase 1 skeleton, the
+> database schema, its Alembic migration and the repository layer are in place,
+> covered by integration tests against a real Postgres. Inference and the
+> remaining endpoints arrive in later phases; see
 > [the design spec](docs/specs/2026-09-13-aerocast-design.md).
 
 ---
@@ -75,7 +76,7 @@ make run          # Windows: .\make.ps1 run
 
 The Makefile stays canonical because CI runs it. The two are kept in sync target for
 target. Docker Desktop must be running for `validate`: it builds the production image,
-and from Phase 2 the tier 2 tests start a Postgres container through testcontainers.
+and the tier 2 tests start a Postgres container through testcontainers.
 
 ---
 
@@ -87,10 +88,10 @@ and from Phase 2 the tier 2 tests start a Postgres container through testcontain
 | `fmt` | Format with ruff |
 | `lint` | `ruff check` plus `ruff format --check` |
 | `type` | `mypy --strict` |
-| `test` | pytest with coverage |
+| `test` | pytest, then the per-package coverage gates |
 | `validate` | **The done gate:** lint + type + test + docker build |
 | `run` | uvicorn with reload |
-| `migrate` | `alembic upgrade head` *(configured in Phase 2)* |
+| `migrate` | `alembic upgrade head` |
 | `load-test` | Locust headless *(scenarios land in Phase 8)* |
 
 ---
@@ -121,6 +122,28 @@ Every response carries an `X-Request-ID` header: the caller's if one was supplie
 otherwise a generated UUID4. The same value is bound to the log context, so every
 line emitted while handling that request carries `request_id`, alongside `path`,
 `method`, `status` and `duration_ms`. Logs are JSON on stdout, one object per line.
+
+---
+
+## Data model
+
+Five tables, defined in [src/aerocast/db/models.py](src/aerocast/db/models.py) and
+created by the migration in [alembic/versions/](alembic/versions/):
+
+| Table | Grain | Notes |
+|---|---|---|
+| `stations` | one row per station | `id` is the model's station index (0..9), not a surrogate key |
+| `observations` | station × day | measurements nullable; `imputed` flags a forward-filled gap |
+| `forecast_runs` | one row per job execution | `status` constrained to `ok` or `failed` |
+| `forecasts` | run × station × target date | cascades when its run is deleted |
+| `drift_runs` | one row per feature per check | rows of one check share `run_at` |
+
+Every SQL statement in the service lives in
+[src/aerocast/data/repositories.py](src/aerocast/data/repositories.py); nothing
+else builds a query. The schema is owned by Alembic and never hand-edited.
+
+Apply migrations with `make migrate` (Windows: `.\make.ps1 migrate`). The image
+ships them too, so a release can migrate itself with `alembic upgrade head`.
 
 ---
 
@@ -159,7 +182,7 @@ Actions secrets.
 
 | Metric | Value |
 |---|---|
-| Image size (uncompressed layers) | 332.8 MB |
+| Image size (uncompressed layers) | 332.9 MB |
 | Base | `python:3.12-slim-bookworm` |
 
 Measured on 2026-09-21 with `make image-size`, which sums the uncompressed layer
@@ -175,8 +198,9 @@ unpacked snapshot, so it is not the image size.
 Four tiers, all run by `make validate`:
 
 1. **Unit** — pure logic, no I/O.
-2. **Integration** — FastAPI `TestClient` against ephemeral Postgres (testcontainers)
-   and `fakeredis`. *(From Phase 2.)*
+2. **Integration** — a real ephemeral Postgres via testcontainers, covering every
+   repository function, foreign keys, upsert idempotency, and an Alembic
+   `upgrade head` / `downgrade base` round trip. Requires Docker.
 3. **Model parity** — served ONNX output against a stored reference, within
    `atol=1e-4`. Runs against a committed dummy model in CI and against the real
    artifact in a separate job. *(From Phase 3.)*
@@ -184,6 +208,11 @@ Four tiers, all run by `make validate`:
    `models/manifest.json`. *(From Phase 7.)*
 
 External HTTP is always mocked with `respx`; the OpenAQ API is never called in tests.
+
+Coverage floors are per package, declared in `[tool.aerocast.coverage]` in
+`pyproject.toml` and enforced by `scripts/check_coverage.py`. `api/` and `main.py`
+are deliberately ungated as wiring, per spec section 9. A single global
+`--cov-fail-under` was dropped because it lets a well-tested package mask a thin one.
 
 ---
 

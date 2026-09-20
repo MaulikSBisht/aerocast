@@ -124,7 +124,9 @@ function Invoke-Target {
         }
         'test' {
             Invoke-Step 'pytest' @('-m', 'pytest', '--cov=src/aerocast',
-                                   '--cov-report=term-missing', '--cov-fail-under=85')
+                                   '--cov-report=term-missing',
+                                   '--cov-report=json:coverage.json')
+            Invoke-Step 'coverage gates' @('scripts/check_coverage.py')
         }
         'docker-build' {
             Assert-Docker

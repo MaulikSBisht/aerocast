@@ -29,8 +29,10 @@ lint:  ## Lint with ruff (check + format verification)
 type:  ## Type-check with mypy --strict
 	$(PYTHON) -m mypy
 
-test:  ## Run pytest with coverage
-	$(PYTHON) -m pytest --cov=src/aerocast --cov-report=term-missing --cov-fail-under=85
+test:  ## Run pytest, then enforce the per-package coverage gates
+	$(PYTHON) -m pytest --cov=src/aerocast --cov-report=term-missing \
+		--cov-report=json:coverage.json
+	$(PYTHON) scripts/check_coverage.py
 
 docker-build:  ## Build the production image
 	docker build --provenance=false --sbom=false -t $(DOCKER_IMAGE) .
