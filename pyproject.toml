@@ -49,8 +49,10 @@ known-first-party = ["aerocast"]
 python_version = "3.12"
 strict = true
 warn_unreachable = true
-mypy_path = "src"
-packages = ["aerocast"]
+# Both roots are on the path so `aerocast.*` and `check_coverage` resolve.
+mypy_path = "src:scripts"
+# scripts/ gates the build, so it is type-checked alongside the service.
+files = ["src/aerocast", "scripts"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
@@ -59,7 +61,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "scripts"]
 addopts = [
     "--strict-markers",
     "--strict-config",
@@ -68,6 +70,23 @@ addopts = [
 markers = [
     "integration: tier 2 tests requiring Docker (testcontainers)",
     "parity: tier 3 model parity tests",
+]
+
+[tool.aerocast.coverage]
+# Per-package coverage floors, counting statements and branches together.
+# pytest-cov's --cov-fail-under is a single global number, which lets a
+# thoroughly tested package mask a thin one, so these are enforced after the
+# run by scripts/check_coverage.py.
+#
+# api/ and main.py are deliberately ungated: they are wiring, per spec section 9.
+# A package listed here that does not exist yet reports ABSENT and does not fail.
+#
+# monitor/ sits at 100% today, so its floor is 100% rather than 90%: a gate is
+# only useful if it cannot be met by deleting tests.
+gates = [
+    { package = "src/aerocast/core", minimum = 90 },
+    { package = "src/aerocast/data", minimum = 90 },
+    { package = "src/aerocast/monitor", minimum = 100 },
 ]
 
 [tool.coverage.run]

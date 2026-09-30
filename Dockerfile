@@ -50,6 +50,13 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin aerocast
 COPY --from=builder --chown=root:root /opt/venv /opt/venv
 
 WORKDIR /app
+
+# Migrations ship with the image so the release can migrate itself, via
+# `alembic upgrade head` in the container. env.py reads DATABASE_URL, so no
+# connection string is baked in.
+COPY --chown=root:root alembic.ini ./
+COPY --chown=root:root alembic/ ./alembic/
+
 USER aerocast
 
 EXPOSE 8000
