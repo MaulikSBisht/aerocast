@@ -7,6 +7,7 @@ guarantees the settings cache never leaks values between tests.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +21,9 @@ TEST_ENV: dict[str, str] = {
     "MODEL_RELEASE_TAG": "model-v1.0.0",
     "LOG_LEVEL": "INFO",
     "ENVIRONMENT": "development",
+    # The committed dummy bundle stands in for the real release, which CI
+    # never has at test time.
+    "MODEL_DIR": str(Path(__file__).resolve().parent / "fixtures" / "dummy_model"),
 }
 
 

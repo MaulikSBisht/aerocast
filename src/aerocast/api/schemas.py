@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class HealthResponse(BaseModel):
@@ -14,3 +14,106 @@ class HealthResponse(BaseModel):
     service: str = Field(description="Service name.")
     version: str = Field(description="Deployed application version.")
     environment: str = Field(description="Deployment environment name.")
+
+
+class InputSchemaResponse(BaseModel):
+    """The graph's declared input and output signature."""
+
+    model_config = ConfigDict(frozen=True)
+
+    input_names: list[str]
+    output_names: list[str]
+    input_shape_x: list[int]
+    input_shape_A0: list[int]
+    output_shape: list[int]
+
+
+class ModelInfoResponse(BaseModel):
+    """Everything a caller needs to know about the served model."""
+
+    model_config = ConfigDict(frozen=True, protected_namespaces=())
+
+    version: str
+    checksum: str
+    opset: int
+    window: int
+    horizon: int
+    n_stations: int
+    n_features: int
+    station_order: list[str]
+    input_schema: InputSchemaResponse
+    published_metrics: dict[str, float]
+
+
+class ForecastPointResponse(BaseModel):
+    """One predicted day for one station."""
+
+    model_config = ConfigDict(frozen=True)
+
+    horizon_day: int = Field(ge=1, description="Days ahead, starting at 1.")
+    predicted_aqi: float
+    aqi_band: str
+
+
+class StationForecastResponse(BaseModel):
+    """One station's full horizon."""
+
+    model_config = ConfigDict(frozen=True)
+
+    station_id: int
+    station_name: str
+    points: list[ForecastPointResponse]
+
+
+class PredictRequest(BaseModel):
+    """A caller-supplied observation window, in raw physical units.
+
+    The exact dimensions are checked against the loaded model rather than
+    hard-coded here, so the contract follows the artifact.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    window: list[list[list[float]]] = Field(
+        description="Nested window indexed [day][station][feature], in raw units."
+    )
+
+    @field_validator("window")
+    @classmethod
+    def _must_be_rectangular(cls, value: list[list[list[float]]]) -> list[list[list[float]]]:
+        """Reject a ragged window before it reaches numpy.
+
+        A ragged nested list cannot become an array, and the resulting error
+        is far less clear than this one.
+        """
+        if not value:
+            raise ValueError("window is empty")
+        station_counts = {len(day) for day in value}
+        if len(station_counts) != 1:
+            raise ValueError("every day must list the same number of stations")
+        feature_counts = {len(station) for day in value for station in day}
+        if len(feature_counts) != 1:
+            raise ValueError("every station must list the same number of features")
+        return value
+
+
+class PredictResponse(BaseModel):
+    """The forecast produced from a caller-supplied window."""
+
+    model_config = ConfigDict(frozen=True, protected_namespaces=())
+
+    model_version: str
+    inference_ms: float
+    clipped_values: int = Field(
+        description="Values clipped to the training range during normalisation."
+    )
+    stations: list[StationForecastResponse]
+
+
+class ReadyResponse(BaseModel):
+    """Readiness, plus the state of each dependency it checked."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: str = Field(description="'ready' or 'not_ready'.")
+    checks: dict[str, bool]

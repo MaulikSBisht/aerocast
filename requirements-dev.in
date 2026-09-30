@@ -9,3 +9,5 @@ ruff
 mypy
 locust
 pre-commit
+# Builds the dummy ONNX fixture; torch is banned in this repo.
+onnx

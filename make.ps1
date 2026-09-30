@@ -18,7 +18,8 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('help', 'setup', 'fmt', 'lint', 'type', 'test', 'validate', 'run',
-                 'migrate', 'load-test', 'docker-build', 'image-size')]
+                 'migrate', 'load-test', 'docker-build', 'image-size',
+                 'fetch-model', 'dummy-model', 'parity-real')]
     [string]$Target = 'help'
 )
 
@@ -104,6 +105,9 @@ function Invoke-Target {
             Write-Host '  validate       The done gate: lint + type + test + docker build'
             Write-Host '  run            Run the API locally with reload'
             Write-Host '  migrate        Apply database migrations'
+            Write-Host '  fetch-model    Download and verify the pinned model release'
+            Write-Host '  dummy-model    Regenerate the committed dummy model fixture'
+            Write-Host '  parity-real    Tier 3 parity against the real artifact'
             Write-Host '  load-test      Run Locust headless against LOAD_TEST_HOST'
         }
         'setup' {
@@ -136,6 +140,21 @@ function Invoke-Target {
         'image-size' {
             Assert-Docker
             Show-ImageSize
+        }
+        'fetch-model' {
+            Invoke-Step 'fetch model release' @('scripts/fetch_model.py')
+        }
+        'dummy-model' {
+            Invoke-Step 'generate dummy model' @('scripts/generate_dummy_model.py')
+        }
+        'parity-real' {
+            Invoke-Target 'fetch-model'
+            $env:AEROCAST_PARITY_BUNDLE = 'models'
+            try {
+                Invoke-Step 'parity vs real artifact' @('-m', 'pytest', 'tests/parity', '-v')
+            } finally {
+                Remove-Item Env:\AEROCAST_PARITY_BUNDLE -ErrorAction SilentlyContinue
+            }
         }
         'validate' {
             Assert-Docker

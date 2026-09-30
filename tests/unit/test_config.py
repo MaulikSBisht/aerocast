@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -24,7 +26,7 @@ def _clear_settings_cache() -> None:
 @pytest.fixture
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """Remove every aerocast variable so no developer .env leaks into a test."""
-    for key in (*REQUIRED_ENV, "LOG_LEVEL", "ENVIRONMENT"):
+    for key in (*REQUIRED_ENV, "LOG_LEVEL", "ENVIRONMENT", "MODEL_DIR"):
         monkeypatch.delenv(key, raising=False)
     return monkeypatch
 
@@ -141,3 +143,22 @@ def test_settings_non_string_environment_is_passed_through_and_rejected(
     with pytest.raises(ValidationError):
         # type: ignore[arg-type] -- passing a wrong type is the point of this test
         Settings(_env_file=None, environment=17)  # type: ignore[arg-type]
+
+
+def test_settings_model_dir_defaults_to_the_models_directory(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    assert Settings(_env_file=None).model_dir == Path("models")
+
+
+def test_settings_model_dir_is_read_from_the_environment(
+    clean_env: pytest.MonkeyPatch,
+) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+    clean_env.setenv("MODEL_DIR", "/srv/artifacts")
+
+    assert Settings(_env_file=None).model_dir == Path("/srv/artifacts")

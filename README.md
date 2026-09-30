@@ -7,10 +7,9 @@ The model is trained elsewhere. [`delhi-aqi-forecasting`](https://github.com/Mau
 produces the artifacts; this repo consumes a pinned GitHub Release of them and serves
 predictions. The two never share code or file paths, and nothing here imports torch.
 
-> **Status: Phase 2 of 8 — persistence.** On top of the Phase 1 skeleton, the
-> database schema, its Alembic migration and the repository layer are in place,
-> covered by integration tests against a real Postgres. Inference and the
-> remaining endpoints arrive in later phases; see
+> **Status: Phase 3 of 8 — inference.** The service now loads the pinned model
+> release, validates a caller-supplied window and returns a banded 7-day
+> forecast. Ingestion, caching and drift arrive in later phases; see
 > [the design spec](docs/specs/2026-09-13-aerocast-design.md).
 
 ---
@@ -92,6 +91,9 @@ and the tier 2 tests start a Postgres container through testcontainers.
 | `validate` | **The done gate:** lint + type + test + docker build |
 | `run` | uvicorn with reload |
 | `migrate` | `alembic upgrade head` |
+| `fetch-model` | Download and verify the pinned release into `models/` |
+| `dummy-model` | Regenerate the committed dummy model fixture |
+| `parity-real` | Tier 3 parity against the real downloaded artifact |
 | `load-test` | Locust headless *(scenarios land in Phase 8)* |
 
 ---
@@ -103,10 +105,13 @@ Implemented so far:
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | GET | `/health` | none | Liveness. 200 whenever the process is up; checks no dependencies. |
+| GET | `/ready` | none | Readiness. Checks the model, Postgres and Redis. 503 if any is down. |
+| GET | `/model-info` | none | Version, SHA256, opset, input schema and published metrics. |
+| POST | `/predict` | none | Runs real inference over a caller-supplied `(30, 10, 7)` window. |
 
-`/ready`, `/model-info`, `/predict`, `/forecast`, `/forecast/history`, `/metrics` and
-the `/internal/*` routes are specified in [§5 of the design spec](docs/specs/2026-09-13-aerocast-design.md)
-and arrive in Phases 3–6.
+`/forecast`, `/forecast/history`, `/metrics` and the `/internal/*` routes are
+specified in [§5 of the design spec](docs/specs/2026-09-13-aerocast-design.md)
+and arrive in Phases 4–6.
 
 ### Error envelope
 
@@ -122,6 +127,40 @@ Every response carries an `X-Request-ID` header: the caller's if one was supplie
 otherwise a generated UUID4. The same value is bound to the log context, so every
 line emitted while handling that request carries `request_id`, alongside `path`,
 `method`, `status` and `duration_ms`. Logs are JSON on stdout, one object per line.
+
+---
+
+## The model
+
+The weights are not in this repo. `models/manifest.json` pins a release tag and
+the SHA256 of every artifact; `make fetch-model` downloads and verifies them, and
+the Docker build does the same so an image can never carry a model the manifest
+does not describe. A checksum mismatch is fatal.
+
+| Artifact | What it is |
+|---|---|
+| `aqi_model.onnx` | The exported graph: `x` (1, 30, 10, 7) and `A0` (10, 10) in, `aqi` (1, 7, 10) out |
+| `A0_static.npy` | Static 10x10 station adjacency |
+| `scaler.json` | Min-max ranges per feature, plus `aqi_min`/`aqi_max` for inverting the output |
+| `dataset_info.json` | Dimensions, station order, opset and published validation metrics |
+| `baseline_stats.json` | Training distributions for drift comparison (used from Phase 6) |
+| `parity_fixture.npz` | One real window and its reference output, for the parity test |
+
+> **Note on the scaler.** Section 2 of the design spec describes `scaler.json` as
+> per-feature mean/std. The published artifact is in fact **min-max**, and
+> `dataset_info.json` states the output is inverted with `aqi_min`/`aqi_max`.
+> The artifact is what the weights were trained against, so the code follows it.
+
+`core/registry.py` loads the bundle once at startup and cross-checks it: the graph
+signature against `dataset_info.json`, the adjacency shape against the station
+count, and the scaler length against the feature count. A bundle whose parts
+disagree fails to load rather than serving confident, wrong forecasts.
+
+`POST /predict` takes raw physical units. It rejects a window that is the wrong
+shape, holds a non-finite value, or carries a reading outside its feature's
+plausible range, answering 422 with the offending `day`, `station` and `feature`.
+Values inside those bounds but outside the training range are clipped, and the
+response reports how many in `clipped_values`.
 
 ---
 
@@ -182,7 +221,7 @@ Actions secrets.
 
 | Metric | Value |
 |---|---|
-| Image size (uncompressed layers) | 332.9 MB |
+| Image size (uncompressed layers) | 336.3 MB |
 | Base | `python:3.12-slim-bookworm` |
 
 Measured on 2026-09-21 with `make image-size`, which sums the uncompressed layer
@@ -201,9 +240,10 @@ Four tiers, all run by `make validate`:
 2. **Integration** — a real ephemeral Postgres via testcontainers, covering every
    repository function, foreign keys, upsert idempotency, and an Alembic
    `upgrade head` / `downgrade base` round trip. Requires Docker.
-3. **Model parity** — served ONNX output against a stored reference, within
-   `atol=1e-4`. Runs against a committed dummy model in CI and against the real
-   artifact in a separate job. *(From Phase 3.)*
+3. **Model parity** — served ONNX output against the reference stored with the
+   weights, within `atol=1e-4`. Runs against the committed dummy bundle in the
+   `quality` job and against the real downloaded artifact in the `parity-real`
+   job. Both must pass.
 4. **Deploy smoke** — post-deploy, CI compares the live `/model-info` version to
    `models/manifest.json`. *(From Phase 7.)*
 
