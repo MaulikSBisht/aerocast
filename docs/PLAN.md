@@ -155,6 +155,14 @@ Tests (written first):
 Verification: `curl localhost:8000/forecast?station=0` against the local stack.
 Done when: tests green, all four Phase 4 acceptance tests green, and the phase gate (below) passes
 
+**Refinements from the 2026-12-15 code review (supersede anything above that conflicts):**
+- 4.0: `repositories.py` is 510 lines (4 record classes, 15 functions, `MEASUREMENT_FIELDS`). Before moving, grep tests for monkeypatches of module-level names (`session_scope`, `_logger`).
+- 4.1: adds `UpstreamError` (502, `upstream_error`) to `api/errors.py`; 4.5 maps it.
+- 4.2/4.6: `stations.id` is the index into the registry's `station_order` (names). The forecast job checks DB ids are 0..9 and names match the registry, else raises.
+- 4.5: adds a non-secret max-range setting (default 92 days) with `.env.example`. `internal.py` routes are plain `def`. Bearer auth is one `Depends` (`require_internal_token`). A shared `client` fixture goes in `tests/integration/conftest.py`; existing tests are not edited.
+- 4.6: adds `test_feature_order_matches_measurement_fields` (registry `scaler.features` vs `MEASUREMENT_FIELDS`); rows are built in registry order. 4.4 forward-fills all 7 fields together, never a partial row.
+- 4.7: `observed_aqi_between` goes in `repositories/observations.py`, not `forecasts.py`. `/forecast/history` returns one item per (run, station, date) with `run_id` and `generated_at`, no dedupe, via a new `list_forecast_history_with_runs`. The existing function is unchanged.
+
 **Phase 4 gate:** acceptance tests, full suite and `.\make.ps1 validate` all green, plus a real local run (Postgres and Redis via `docker run`): backfill ingest from real OpenAQ, then forecast, then `GET /forecast` returns 70 points. Update PROGRESS.md, push, and open a PR.
 
 ---
