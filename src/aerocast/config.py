@@ -7,6 +7,7 @@ time so the process fails fast at startup rather than midway through a request.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator
@@ -44,6 +45,12 @@ class Settings(BaseSettings):
     environment: Environment = "development"
 
     service_name: Annotated[str, Field(min_length=1)] = "aerocast"
+
+    # Directory holding the downloaded release artifacts. Not a secret, so it
+    # has a default; scripts/fetch_model.py writes here and the registry reads
+    # from here. Relative paths resolve against the process working directory,
+    # which is /app in the container.
+    model_dir: Path = Path("models")
 
     @field_validator("log_level", mode="before")
     @classmethod

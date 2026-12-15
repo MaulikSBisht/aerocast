@@ -22,6 +22,11 @@ _POOL_SIZE = 5
 _MAX_OVERFLOW = 2
 _POOL_RECYCLE_SECONDS = 1800
 
+# Seconds to wait for a TCP connection. Without this, a sleeping free-tier
+# Postgres hangs the readiness probe on the OS default instead of being
+# reported as down.
+CONNECT_TIMEOUT_SECONDS = 5
+
 
 def build_engine(url: str, *, echo: bool = False) -> Engine:
     """Create an engine for the given database URL.
@@ -42,6 +47,7 @@ def build_engine(url: str, *, echo: bool = False) -> Engine:
         pool_size=_POOL_SIZE,
         max_overflow=_MAX_OVERFLOW,
         pool_recycle=_POOL_RECYCLE_SECONDS,
+        connect_args={"connect_timeout": CONNECT_TIMEOUT_SECONDS},
     )
 
 

@@ -23,6 +23,13 @@ COPY pyproject.toml ./
 COPY src/ ./src/
 RUN pip install --no-cache-dir --no-deps .
 
+# Download the pinned release and verify every checksum, per spec section 2.
+# The build fails on a mismatch, so an image can never carry a model that is
+# not the one models/manifest.json pins. Artifacts are never committed.
+COPY models/manifest.json ./models/manifest.json
+COPY scripts/fetch_model.py ./scripts/fetch_model.py
+RUN python scripts/fetch_model.py --manifest models/manifest.json --output /opt/models
+
 # Strip bytecode, bundled test material, and the installer itself: nothing
 # installs packages at runtime, so pip and setuptools are dead weight.
 RUN rm -rf /opt/venv/lib/python3.12/site-packages/pip \
@@ -56,6 +63,9 @@ WORKDIR /app
 # connection string is baked in.
 COPY --chown=root:root alembic.ini ./
 COPY --chown=root:root alembic/ ./alembic/
+
+# MODEL_DIR defaults to "models", resolved against this WORKDIR.
+COPY --from=builder --chown=root:root /opt/models ./models
 
 USER aerocast
 

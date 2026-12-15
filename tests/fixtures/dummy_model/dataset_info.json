@@ -1,0 +1,45 @@
+{
+  "n_stations": 10,
+  "n_features": 7,
+  "window": 30,
+  "horizon": 7,
+  "station_order": [
+    "dummy_station_00",
+    "dummy_station_01",
+    "dummy_station_02",
+    "dummy_station_03",
+    "dummy_station_04",
+    "dummy_station_05",
+    "dummy_station_06",
+    "dummy_station_07",
+    "dummy_station_08",
+    "dummy_station_09"
+  ],
+  "aqi_idx": 6,
+  "bundle": {
+    "onnx_opset": 17,
+    "input_names": [
+      "x",
+      "A0"
+    ],
+    "output_names": [
+      "aqi"
+    ],
+    "input_shape_x": [
+      1,
+      30,
+      10,
+      7
+    ],
+    "input_shape_A0": [
+      10,
+      10
+    ],
+    "output_shape": [
+      1,
+      7,
+      10
+    ],
+    "output_meaning": "min-max normalised AQI; invert with aqi_min/aqi_max from scaler.json"
+  }
+}

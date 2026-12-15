@@ -54,6 +54,44 @@ jobs:
       - name: Test
         run: make test
 
+  parity-real:
+    name: model parity against the real artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Tier 3 runs twice: against the committed dummy bundle in the `quality`
+    # job, and here against the artifact the manifest actually pins. Spec
+    # section 9 requires both to pass.
+    env:
+      DATABASE_URL: postgresql+psycopg://aerocast:aerocast@localhost:5432/aerocast_test
+      REDIS_URL: redis://localhost:6379/0
+      OPENAQ_API_KEY: ci-placeholder-key
+      INTERNAL_TOKEN: ci-placeholder-token
+      MODEL_RELEASE_TAG: model-v1.0.0
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Download and verify the pinned release
+        run: python scripts/fetch_model.py
+
+      - name: Parity against the real artifact
+        env:
+          AEROCAST_PARITY_BUNDLE: models
+        run: python -m pytest tests/parity -v
+
   docker:
     name: docker build
     runs-on: ubuntu-latest

@@ -96,6 +96,25 @@ class ServiceUnavailableError(AerocastError):
     status_code = HTTPStatus.SERVICE_UNAVAILABLE
 
 
+class ModelLoadError(AerocastError):
+    """The model bundle is missing, corrupt, or internally inconsistent.
+
+    Raised at startup and surfaced by readiness, never swallowed: serving a
+    model whose adjacency or scaler disagrees with its graph produces
+    confident, wrong forecasts.
+    """
+
+    code = "model_load_failed"
+    status_code = HTTPStatus.SERVICE_UNAVAILABLE
+
+
+class InsufficientDataError(AerocastError):
+    """The observation window is too sparse to forecast from."""
+
+    code = "insufficient_data"
+    status_code = HTTPStatus.UNPROCESSABLE_ENTITY
+
+
 def envelope_for(error: AerocastError) -> ErrorEnvelope:
     """Render an :class:`AerocastError` into the error envelope.
 
