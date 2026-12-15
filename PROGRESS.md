@@ -37,8 +37,11 @@ Verified 15 Dec 2026:
 
 ## Next steps
 1. User merges PR #1, then PR #2 (it retargets to main automatically).
-2. Write docs/PLAN.md: master plan for Phases 4-8, made in plan mode, approved by the user.
-3. Start Phase 4 (data flow).
+2. DONE: docs/PLAN.md, the master plan for Phases 4-8, approved 15 Dec 2026. It records
+   decisions D1-D5 (station discovery + user review, CPCB AQI calc, artifact drift rule,
+   1-sample KS vs histogram CDF, min-max scaler).
+3. Start Phase 4 (data flow) in a fresh session: refine Phase 4 in plan mode against the code,
+   then 4.0 onward. Branch feat/phase-4-data-flow already exists (off feat/phase-3-inference).
 
 ## Rules (short version, full list in CLAUDE.md)
 - One phase per session. Plan mode first, then tests first, then code.
@@ -56,3 +59,4 @@ Verified 15 Dec 2026:
 - 15 Dec 2026: status reconstructed from the GitHub repo. Next: step zero above.
 - 15 Dec 2026: step zero done. Phases 2 and 3 are complete locally; validate and parity-real are green. Not pushed yet. Next: push, then the master plan.
 - 15 Dec 2026: pushed both branches, opened PR #1 (Phase 2) and PR #2 (Phase 3, stacked). CI green on both.
+- 15 Dec 2026: master plan approved and committed as docs/PLAN.md on feat/phase-4-data-flow. Next: Phase 4 refinement in plan mode.
