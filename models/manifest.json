@@ -1,12 +1,7 @@
 {
   "model_version": "1.0.0",
   "release_tag": "model-v1.0.0",
-  "source_repo": "https://github.com/MaulikSBisht/delhi-aqi-forecasting",
   "base_url": "https://github.com/MaulikSBisht/delhi-aqi-forecasting/releases/download/model-v1.0.0",
-  "opset": 17,
-  "input_shape": [1, 30, 10, 7],
-  "adjacency_shape": [10, 10],
-  "output_shape": [1, 7, 10],
   "artifacts": {
     "aqi_model.onnx": "bc6f20f4aa912b2831b6ff3e2855910cd32ffd7de42770d2f2d13ee8e8d842a1",
     "A0_static.npy": "a43c2268dabe6b2ced5fbba5a73c2d0a01dfba689978aabbe82fe6d4552a74d7",
@@ -14,5 +9,22 @@
     "dataset_info.json": "9b7b70221ce850d481272c848f1c9353210562fcdb4ff4fd19d08cb1cd87f225",
     "baseline_stats.json": "281b0f34ff18fc91317dbbf6af2f4a3595cd5054714ec225ae592977b81913ca",
     "parity_fixture.npz": "8383b2540d9d07953252bffb8b0811b69972a8d3efb8bee13245b4bae643b8a3"
-  }
+  },
+  "source_repo": "https://github.com/MaulikSBisht/delhi-aqi-forecasting",
+  "opset": 17,
+  "input_shape": [
+    1,
+    30,
+    10,
+    7
+  ],
+  "adjacency_shape": [
+    10,
+    10
+  ],
+  "output_shape": [
+    1,
+    7,
+    10
+  ]
 }
