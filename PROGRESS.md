@@ -1,0 +1,57 @@
+# aerocast — PROGRESS
+
+Read this first in every new session, then CLAUDE.md, then the spec
+(docs/specs/2026-09-13-aerocast-design.md). Update this file at the end of every session.
+
+## What aerocast is (one line)
+Takes the published Delhi AQI model (ST-GAT-Transformer-BiLSTM) and serves it as a live,
+monitored forecasting API: FastAPI + ONNX Runtime, Postgres (Neon), Redis (Upstash),
+Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron.
+
+## Status (as of 15 Dec 2026)
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Upstream: vectorize model, export ONNX, publish release `model-v1.0.0` | DONE (release exists, checksums pinned in models/manifest.json) |
+| 1 | Skeleton: config, logging, error envelope, /health, Docker, CI, make.ps1 | DONE, pushed (21 Sep) |
+| 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE locally (21 Sep, f341c39), merged to local main (ce7413a). NOT PUSHED |
+| 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE locally (30 Sep, 058b389) on branch feat/phase-3-inference. NOT MERGED, NOT PUSHED |
+| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | NOT STARTED |
+| 5 | Redis cache keyed by run_id + all Prometheus metrics | NOT STARTED |
+| 6 | Drift: PSI + KS, /internal/drift | NOT STARTED |
+| 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | NOT STARTED |
+| 8 | Measure: Locust runs, real README numbers, 5 ADRs, PROJECT_GUIDE.md | NOT STARTED |
+
+Verified 15 Dec 2026:
+- origin/main = f696271 (skeleton only). Local main = ce7413a (ahead 2: Phase 2 + merge).
+- Branch feat/phase-3-inference = 058b389 (Phase 3), one commit ahead of local main.
+- `.\make.ps1 validate` on feat/phase-3-inference: GREEN. ruff + format OK, mypy strict OK
+  (24 files), 334 passed, coverage core 99% / data 100% / monitor 100%, image 335.6 MB.
+- `.\make.ps1 parity-real`: 7/7 tier 3 tests pass against the real model-v1.0.0 artifact.
+- CI has never run on Phase 2/3 (never pushed).
+- Spec deviation (decided in Phase 3, see 058b389 message): the real scaler.json is
+  min-max (feat_min/feat_max/aqi_min/aqi_max), not mean/std as spec section 2 says.
+  Code follows the artifact.
+- Gotcha: do not pipe `.\make.ps1` through `*>&1` in PowerShell 5.1. With
+  ErrorActionPreference=Stop, docker's stderr progress becomes a terminating error.
+
+## Next steps
+1. Get Phases 2 and 3 onto GitHub (push the branches, open PRs, let CI run).
+2. Write docs/PLAN.md: master plan for Phases 4-8, made in plan mode, approved by the user.
+3. Start Phase 4 (data flow).
+
+## Rules (short version, full list in CLAUDE.md)
+- One phase per session. Plan mode first, then tests first, then code.
+- A phase is done only when `make validate` is green and it is committed AND pushed.
+- No invented numbers in the README. No TODOs or stubs.
+- `/clear` between phases.
+
+## Definition of done for the whole project
+- Live URL on Fly.io serving /forecast for all 10 stations
+- Daily cron running ingest → forecast → drift without manual help
+- README with measured latency/throughput from Locust
+- Link added to resume and LinkedIn (change "building" to "deployed")
+
+## Session log
+- 15 Dec 2026: status reconstructed from the GitHub repo. Next: step zero above.
+- 15 Dec 2026: step zero done. Phases 2 and 3 are complete locally; validate and parity-real are green. Not pushed yet. Next: push, then the master plan.
