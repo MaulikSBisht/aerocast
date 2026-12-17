@@ -59,6 +59,30 @@ roughly 72 hours after that day ends (seen in the bucket's object timestamps on
 - the 7-day forecast covers T-3 to T+3, so its effective lead time is about 3 to 4 days;
 - nothing is imputed to close that gap, and every forecast carries explicit target dates.
 
+### Station mapping
+
+Seven of the model's ten station slots were trained on a neighbouring station's data,
+because the location ID list in the research repo's download script is shifted. The
+service feeds each slot the same location ID that training used, so the inputs match
+what the weights learned. A forecast labelled with one of those slot names is therefore
+a forecast for the archive station listed beside it:
+
+| Slot | Name | Location ID | Data comes from |
+|---|---|---|---|
+| 0 | `anand_vihar` | 8472 | Bawana, Delhi - DPCC |
+| 1 | `bawana` | 11603 | Chandni Chowk, Delhi - IITM |
+| 2 | `chandni_chowk` | 6931 | Dwarka-Sector 8, Delhi - DPCC |
+| 3 | `dwarka_sector8` | 6924 | Indirapuram, Ghaziabad - UPPCB |
+| 4 | `indirapuram` | 8235 | Jahangirpuri, Delhi - DPCC |
+| 5 | `lodhi_road` | 7005 | Loni, Ghaziabad - UPPCB |
+| 6 | `loni` | 8239 | Okhla Phase-2, Delhi - DPCC |
+| 7 | `rohini` | 10831 | Rohini, Delhi - DPCC |
+| 8 | `sector1_noida` | 6980 | Sector-1, Noida - UPPCB |
+| 9 | `wazirpur` | 8915 | Wazirpur, Delhi - DPCC |
+
+The model's static adjacency matrix was built from the coordinates of the slot names,
+so for those seven slots it doesn't describe where the data comes from either.
+
 ---
 
 ## Local setup

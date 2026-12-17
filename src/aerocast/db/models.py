@@ -41,7 +41,10 @@ class Station(Base):
     # a natural key rather than a surrogate one.
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     openaq_location_id: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
+    # The model's slot name. archive_name is what the archive calls the location
+    # feeding the slot, which differs for seven of them (decision D8).
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    archive_name: Mapped[str] = mapped_column(Text, nullable=False)
     latitude: Mapped[float] = mapped_column(Double, nullable=False)
     longitude: Mapped[float] = mapped_column(Double, nullable=False)
 

@@ -19,7 +19,8 @@ class StationRecord(BaseModel):
 
     id: int = Field(ge=0, description="Station index in the model's station axis.")
     openaq_location_id: int = Field(ge=0)
-    name: str = Field(min_length=1)
+    name: str = Field(min_length=1, description="Model slot name.")
+    archive_name: str = Field(min_length=1, description="The archive's name for the location.")
     latitude: float = Field(ge=-90.0, le=90.0)
     longitude: float = Field(ge=-180.0, le=180.0)
 
@@ -43,6 +44,7 @@ def upsert_stations(session: Session, records: Sequence[StationRecord]) -> int:
         set_={
             "openaq_location_id": statement.excluded.openaq_location_id,
             "name": statement.excluded.name,
+            "archive_name": statement.excluded.archive_name,
             "latitude": statement.excluded.latitude,
             "longitude": statement.excluded.longitude,
         },

@@ -16,7 +16,7 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 | 1 | Skeleton: config, logging, error envelope, /health, Docker, CI, make.ps1 | DONE, pushed (21 Sep) |
 | 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE locally (21 Sep, f341c39), pushed; PR #1 open, CI green |
 | 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE locally (30 Sep, 058b389) pushed; PR #2 (stacked on #1) open, CI green incl. real-artifact parity |
-| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | IN PROGRESS (4.0, 4.1 done; next 4.2, source now the OpenAQ S3 archive) |
+| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | IN PROGRESS (4.0-4.2b done; next 4.3, source now the OpenAQ S3 archive) |
 | 5 | Redis cache keyed by run_id + all Prometheus metrics | NOT STARTED |
 | 6 | Drift: PSI + KS, /internal/drift | NOT STARTED |
 | 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | NOT STARTED |
@@ -65,3 +65,4 @@ Verified 15 Dec 2026:
 - 17 Dec 2026: 4.1 done: S3 archive client + unit conversions, API key removed. 392 tests pass, `make.ps1 validate` green, image 336.6 MB. Real check: location 235, 2026-12-13 parsed (6 pollutants, 88 rows each, 00:45-22:30 IST); 8118 2026-12-11 returns None. Not pushed. Next: 4.2, research candidate station IDs.
 - 17 Dec 2026: probing the archive showed 7 of the 10 training location IDs belong to the neighbouring station. User decided D8 train-faithful (feed each slot the training ID). PLAN.md now has a Current state block, Done records for 4.0 and 4.1, and 4.2 split into 4.2a and 4.2b.
 - 17 Dec 2026: 4.2a done: archive day listing and station discovery script. 421 tests pass, `make.ps1 validate` green, image 336.6 MB. Real run confirms the 7 shifted training IDs. Next: 4.2b seed migration.
+- 17 Dec 2026: 4.2b done: stations seeded with the training location IDs (D8), `archive_name` added, mismatch disclosed in README. 426 tests pass, `make.ps1 validate` green, image 336.6 MB. Not pushed. Next: 4.3.

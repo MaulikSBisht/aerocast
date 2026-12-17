@@ -3,11 +3,11 @@
 ## Current state
 
 - **Branch:** `feat/phase-4-data-flow` (not pushed)
-- **Last subphase commit:** 4.2a, `feat(phase4.2a): station discovery against the OpenAQ archive`
-- **Tests:** 421 passing
+- **Last subphase commit:** 4.2b, `feat(phase4.2b): seed stations with the training location IDs`
+- **Tests:** 426 passing
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing. D8 is decided
-- **Next:** 4.2b (seed migration)
+- **Next:** 4.3 (CPCB AQI), after its own plan-mode refinement
 
 ## Context
 
@@ -98,7 +98,7 @@ Tests (written first):
 Verification: run the script against the real archive. The table shows name, ID, distance, pollutants and 61-day coverage (window ending `today_ist - 4`).
 Done when: tests green, the real run is recorded here, `validate` green
 
-**Done (2026-12-17, this commit):** `ArchiveClient.available_days` (XML parsing in `data/openaq_listing.py`), `scripts/discover_stations.py` and `scripts/station_candidates.json`. 421 tests pass, `validate` green, image 336.6 MB. The script adds `src/` to its own path, because the package isn't installed in the environment. Real run:
+**Done (2026-12-17, 65b7acc):** `ArchiveClient.available_days` (XML parsing in `data/openaq_listing.py`), `scripts/discover_stations.py` and `scripts/station_candidates.json`. 421 tests pass, `validate` green, image 336.6 MB. The script adds `src/` to its own path, because the package isn't installed in the environment. Real run:
 
 Coverage: 61 days ending 2026-12-13 (today 2026-12-17 IST).
 
@@ -137,6 +137,8 @@ Tests (written first):
 
 Verification: `.\make.ps1 migrate` on local Postgres, then `SELECT id, name, archive_name, openaq_location_id FROM stations` returns 10 rows.
 Done when: tests green, the migration has been applied locally, `validate` green
+
+**Done (2026-12-17, this commit):** migration `7f3a9c1e5b20` adds `archive_name` and seeds the 10 training IDs. 426 tests pass, `validate` green, image 336.6 MB. Applied to a throwaway `postgres:16`; the SELECT returned 10 rows, slots 0-9, IDs 8472, 11603, 6931, 6924, 8235, 7005, 8239, 10831, 6980, 8915. Deviation: `test_repositories.py` and `test_session_scope.py` assumed an empty `stations` table, so each now clears it in a fixture. No test body or assertion changed.
 
 ### Phase 4.3: CPCB AQI calculation
 Goal: Turn daily pollutant means into a CPCB AQI the same way every time, or null when the data isn't enough.

@@ -24,6 +24,7 @@ def test_station_record_accepts_a_well_formed_station() -> None:
         id=0,
         openaq_location_id=8118,
         name="Anand Vihar",
+        archive_name="Anand Vihar, New Delhi - DPCC",
         latitude=28.6469,
         longitude=77.3161,
     )
@@ -32,9 +33,23 @@ def test_station_record_accepts_a_well_formed_station() -> None:
     assert record.name == "Anand Vihar"
 
 
+def test_station_record_requires_archive_name() -> None:
+    with pytest.raises(ValidationError, match="archive_name"):
+        StationRecord.model_validate(
+            {"id": 0, "openaq_location_id": 1, "name": "x", "latitude": 0.0, "longitude": 0.0}
+        )
+
+
 def test_station_record_rejects_a_negative_index() -> None:
     with pytest.raises(ValidationError):
-        StationRecord(id=-1, openaq_location_id=1, name="x", latitude=0.0, longitude=0.0)
+        StationRecord(
+            id=-1,
+            openaq_location_id=1,
+            name="x",
+            archive_name="x",
+            latitude=0.0,
+            longitude=0.0,
+        )
 
 
 @pytest.mark.parametrize(("latitude", "longitude"), [(91.0, 0.0), (0.0, 181.0)])
@@ -42,7 +57,14 @@ def test_station_record_rejects_coordinates_off_the_globe(
     latitude: float, longitude: float
 ) -> None:
     with pytest.raises(ValidationError):
-        StationRecord(id=0, openaq_location_id=1, name="x", latitude=latitude, longitude=longitude)
+        StationRecord(
+            id=0,
+            openaq_location_id=1,
+            name="x",
+            archive_name="x",
+            latitude=latitude,
+            longitude=longitude,
+        )
 
 
 def test_observation_record_defaults_to_not_imputed() -> None:

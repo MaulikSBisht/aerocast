@@ -3,6 +3,7 @@
 **Date:** 2026-09-13
 **Status:** Approved for implementation
 **Amended:** 2026-12-17. The data source is the public OpenAQ S3 archive instead of the OpenAQ v3 API, because no API key is available. See §3, §5 "Data freshness", §8, §9 and §14.
+**Amended:** 2026-12-17. `stations` gains `archive_name` and is seeded by a migration with the location IDs the training data came from. See §4 "Station mapping".
 **Owner:** Maulik Singh Bisht
 
 ---
@@ -114,7 +115,9 @@ Rule: `api/` never touches SQLAlchemy or onnxruntime directly. It calls `core/` 
 stations(
   id SMALLINT PK,                  -- 0..9, matches model station index
   openaq_location_id INT UNIQUE,
-  name TEXT, latitude, longitude
+  name TEXT,                       -- the model's slot name
+  archive_name TEXT NOT NULL,      -- what the archive calls that location
+  latitude, longitude              -- of the location that feeds the slot
 )
 
 observations(
@@ -151,6 +154,10 @@ drift_runs(
 ```
 
 Migrations via Alembic. No hand-edited schema, ever. Index `observations(obs_date)` and `forecasts(target_date)`.
+
+### Station mapping
+
+A migration seeds the 10 rows. Each slot is fed the OpenAQ location ID its training data was downloaded from, even where that location isn't the station the slot is named after. The research repo's ID list is shifted, so this is true of slots 0 to 6. Serving the training IDs keeps the inputs consistent with what the weights learned. Fixing the shift needs retraining, which is outside this repo.
 
 ---
 
