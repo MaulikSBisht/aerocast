@@ -12,6 +12,7 @@ from aerocast.api.errors import (
     NotFoundError,
     ServiceUnavailableError,
     UnauthorizedError,
+    UpstreamError,
     ValidationFailedError,
     envelope_for,
 )
@@ -73,4 +74,17 @@ def test_envelope_for_builds_envelope_from_an_aerocast_error() -> None:
 
     assert envelope_for(error).model_dump() == {
         "error": {"code": "not_found", "message": "no forecast", "detail": {"run_id": "abc"}}
+    }
+
+
+def test_upstream_error_maps_to_502_envelope() -> None:
+    error = UpstreamError("archive unavailable", detail={"status": 503})
+
+    assert error.status_code == HTTPStatus.BAD_GATEWAY
+    assert envelope_for(error).model_dump() == {
+        "error": {
+            "code": "upstream_error",
+            "message": "archive unavailable",
+            "detail": {"status": 503},
+        }
     }

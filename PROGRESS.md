@@ -16,7 +16,7 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 | 1 | Skeleton: config, logging, error envelope, /health, Docker, CI, make.ps1 | DONE, pushed (21 Sep) |
 | 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE locally (21 Sep, f341c39), pushed; PR #1 open, CI green |
 | 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE locally (30 Sep, 058b389) pushed; PR #2 (stacked on #1) open, CI green incl. real-artifact parity |
-| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | IN PROGRESS (4.0 done; next 4.1, source now the OpenAQ S3 archive) |
+| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | IN PROGRESS (4.0, 4.1 done; next 4.2, source now the OpenAQ S3 archive) |
 | 5 | Redis cache keyed by run_id + all Prometheus metrics | NOT STARTED |
 | 6 | Drift: PSI + KS, /internal/drift | NOT STARTED |
 | 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | NOT STARTED |
@@ -62,3 +62,4 @@ Verified 15 Dec 2026:
 - 15 Dec 2026: master plan approved and committed as docs/PLAN.md on feat/phase-4-data-flow. Next: Phase 4 refinement in plan mode.
 - 15 Dec 2026: Phase 4 refined and approved (d3d76e8). 4.0 done: repositories split into a package, 5 architecture tests, 339 tests pass, `make.ps1 validate` green, image 336.6 MB, image imports all 22 repository names. Next: 4.1 (needs OPENAQ_API_KEY for the real verification call), acceptance tests after 4.1.
 - 17 Dec 2026: no OpenAQ API key available, so the source changed to the public S3 archive (s3://openaq-data-archive, no auth, ~72 h lag). Spec, CLAUDE.md, PLAN.md and README amended (D6 forecast anchored on data, D7 researched station IDs, 235 = Anand Vihar confirmed). Next: 4.1 archive client.
+- 17 Dec 2026: 4.1 done: S3 archive client + unit conversions, API key removed. 392 tests pass, `make.ps1 validate` green, image 336.6 MB. Real check: location 235, 2026-12-13 parsed (6 pollutants, 88 rows each, 00:45-22:30 IST); 8118 2026-12-11 returns None. Not pushed. Next: 4.2, research candidate station IDs.

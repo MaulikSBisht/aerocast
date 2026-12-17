@@ -24,7 +24,6 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://aerocast:aerocast@localhost:5432/aerocast_test
       REDIS_URL: redis://localhost:6379/0
-      OPENAQ_API_KEY: ci-placeholder-key
       INTERNAL_TOKEN: ci-placeholder-token
       MODEL_RELEASE_TAG: model-v1.0.0
       LOG_LEVEL: INFO
@@ -65,7 +64,6 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://aerocast:aerocast@localhost:5432/aerocast_test
       REDIS_URL: redis://localhost:6379/0
-      OPENAQ_API_KEY: ci-placeholder-key
       INTERNAL_TOKEN: ci-placeholder-token
       MODEL_RELEASE_TAG: model-v1.0.0
 
@@ -128,12 +126,11 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://aerocast:aerocast@localhost:5432/aerocast_test
           REDIS_URL: redis://localhost:6379/0
-          OPENAQ_API_KEY: ci-placeholder-key
           INTERNAL_TOKEN: ci-placeholder-token
           MODEL_RELEASE_TAG: model-v1.0.0
         run: |
           docker run -d --name aerocast-ci -p 8000:8000 \
-            -e DATABASE_URL -e REDIS_URL -e OPENAQ_API_KEY \
+            -e DATABASE_URL -e REDIS_URL \
             -e INTERNAL_TOKEN -e MODEL_RELEASE_TAG \
             aerocast:ci
           for attempt in $(seq 1 30); do

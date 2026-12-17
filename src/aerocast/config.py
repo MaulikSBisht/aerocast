@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
@@ -37,7 +37,6 @@ class Settings(BaseSettings):
 
     database_url: SecretStr
     redis_url: SecretStr
-    openaq_api_key: SecretStr
     internal_token: SecretStr
     model_release_tag: str
 
@@ -51,6 +50,10 @@ class Settings(BaseSettings):
     # from here. Relative paths resolve against the process working directory,
     # which is /app in the container.
     model_dir: Path = Path("models")
+
+    # HTTPS endpoint of the public OpenAQ archive. Not a secret: the bucket
+    # takes no credentials.
+    openaq_archive_url: HttpUrl = HttpUrl("https://openaq-data-archive.s3.amazonaws.com")
 
     @field_validator("log_level", mode="before")
     @classmethod

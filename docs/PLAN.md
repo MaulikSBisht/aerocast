@@ -88,6 +88,7 @@ Done when: tests green and `validate` green
 ### Phase 4.4: Ingestion service
 Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill gaps (setting `imputed=true`), and upsert. Running it again gives the same result.
 Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.
+Negative values occur in the archive (seen for location 8118, probed 2026-12-17). Drop them before the daily mean (`test_ingest_drops_negative_readings_before_daily_mean`).
 Extra tests: `test_gapfill_never_imputes_trailing_days_past_latest_real_day`, `test_ingest_late_file_overwrites_imputed_row_with_real`.
 Depends on: 4.1, 4.2, 4.3
 Files: `src/aerocast/data/ingest.py`, `tests/unit/test_ingest_gapfill.py`, `tests/integration/test_ingest.py`
