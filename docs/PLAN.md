@@ -1,5 +1,14 @@
 # aerocast — Master build plan, Phases 4–8
 
+## Current state
+
+- **Branch:** `feat/phase-4-data-flow` (not pushed)
+- **Last subphase commit:** `d71495e` (4.1)
+- **Tests:** 392 passing
+- **`validate`:** green, image 336.6 MB
+- **Blocked:** nothing. D8 is decided
+- **Next:** 4.2a (station discovery tooling), then 4.2b (seed migration)
+
 ## Context
 
 Phases 1–3 are done and green: skeleton, persistence, inference. Phase 2 is PR #1 and Phase 3 is PR #2, stacked on #1. This plan covers everything left: getting data in, caching and metrics, drift, deploy, and measurement. Once approved it is saved as `docs/PLAN.md` and committed (`docs: add build plan`) as the first commit on `feat/phase-4-data-flow`. That branch comes off `feat/phase-3-inference` because #1 and #2 aren't merged yet. Each later phase gets its own branch, a `make validate` gate and a PR. Before each phase starts, its section is refined again in plan mode against the code that exists by then.
@@ -15,6 +24,22 @@ Phases 1–3 are done and green: skeleton, persistence, inference. Phase 2 is PR
 | D5 | Spec §2 scaler | Already decided in Phase 3: the artifact uses min-max scaling, and the code follows the artifact | ADR |
 | D6 | Archive lag (2026-12-17; no OpenAQ API key, so the source is the public S3 archive) | The forecast window ends on the latest ingested day, normally T-4. Target dates stay explicit and the README states a 3-4 day effective lead time. Nothing is imputed to close the gap | Spec §5 amended |
 | D7 | Station IDs without a location search (2026-12-17) | Claude researches candidate IDs, the discovery script checks them against the archive, **the user approves** | None |
+| D8 | Which location ID feeds each model slot (decided by the user, 2026-12-17) | **Train-faithful.** The user confirmed the raw training CSVs came from the same IDs as the research `download_hourly.py` (the files were only renamed), so 7 slots learned the neighbouring station's data. The service feeds each slot the exact ID training used, stores the true archive name next to the slot name, and discloses the mismatch in the README | §4 gains `stations.archive_name` |
+
+**D8 evidence** (archive probed 2026-12-17). Seven of the ten training IDs belong to the next station in the download script's list:
+
+| Slot | Training ID | Archive says | Name-correct candidate |
+|---|---|---|---|
+| anand_vihar | 8472 | Bawana (since 2019) | 235 Anand Vihar DPCC (no files 2019-2024) |
+| bawana | 11603 | Chandni Chowk IITM | 8472 |
+| chandni_chowk | 6931 | Dwarka-Sector 8 | 11603 |
+| dwarka_sector8 | 6924 | Indirapuram UPPCB | 6931 |
+| indirapuram | 8235 | Jahangirpuri | 6924 |
+| lodhi_road | 7005 | Loni UPPCB | 5634 Lodhi Road IMD |
+| loni | 8239 | Okhla Phase-2 | 7005 |
+| rohini | 10831 | Rohini | same |
+| sector1_noida | 6980 | Sector-1, Noida | same |
+| wazirpur | 8915 | Wazirpur | same |
 
 ### Choices I'm making (no question needed; say if you disagree)
 
@@ -46,6 +71,8 @@ Tests (written first): `test_api_package_imports_no_sqlalchemy_or_onnxruntime` (
 Verification: `.\make.ps1 test`, with all 334 existing tests passing and none edited
 Done when: new tests green, full suite green, `validate` green
 
+**Done (2026-12-17, `c8c70cf`):** repositories split into a package, 5 architecture tests added, 339 tests pass, `validate` green, image 336.6 MB.
+
 ### Phase 4.1: OpenAQ S3 archive client + unit conversions
 Goal: A typed client fetches and parses one location-day CSV from the public archive (no auth), and copes with missing days, timeouts, 5xx errors and throttling.
 Depends on: 4.0
@@ -56,19 +83,34 @@ Tests (written first): URL and key format, no auth header, 404 returns None, 403
 Verification: fetch one real day (location 235, Anand Vihar) from the archive and parse it, and confirm a known-missing day returns None.
 Done when: tests green, the real check succeeds, `validate` green, and the archive findings are in the module docstring
 
-### Phase 4.2: Station discovery + seed migration ⛔ user checkpoint
-Goal: `stations` holds the 10 model stations with their OpenAQ IDs, in `station_order` order, and you've signed off on the mapping.
-Archive change (D7): the script reads `scripts/station_candidates.json` (researched IDs), lists each candidate's last 60 days of keys with ListObjectsV2 (`list-type=2`, one prefix per month), and downloads one recent day for name, coordinates and pollutants. `ArchiveClient` gains `available_days` here. 235 is confirmed as Anand Vihar.
+**Done (2026-12-17, `d71495e`):** archive client and unit conversions, API key removed. 392 tests pass, `validate` green, image 336.6 MB. Real check: location 235, 2026-12-13 parsed (6 pollutants, 88 rows each, 00:45-22:30 IST); 8118 for 2026-12-11 returned None; negative values seen at 8118.
+
+### Phase 4.2a: Station discovery tooling
+Goal: Every candidate location ID per model slot is checked against the archive, so the mapping rests on evidence.
 Depends on: 4.1
-Files: `scripts/discover_stations.py`, `alembic/versions/0002_seed_stations.py`, `tests/unit/test_discover_stations.py`, `tests/integration/test_migrations.py` (new tests added)
+Files: `scripts/discover_stations.py`, `scripts/station_candidates.json`, `src/aerocast/data/openaq.py` (`ArchiveClient.available_days`, ListObjectsV2 one prefix per month), `tests/unit/test_discover_stations.py`, `tests/unit/test_openaq.py` (new tests added)
 Tests (written first):
 - `test_discover_ranks_candidates_by_name_and_distance`
 - `test_discover_reports_pollutant_coverage_per_candidate`
-- `test_migration_0002_seeds_ten_stations_matching_station_order`
-- `test_migration_round_trip_head_base_still_clean`
+- `test_discover_coverage_window_ends_lag_days_before_today`
+- listing, pagination, malformed XML, empty month, distance, name matching and candidate-file checks
 
-Verification: run the discovery script against the real archive and show you the candidate table: name, ID, coordinates, which of the 6 pollutants it covers, and the last 60 days of coverage. **STOP for your approval of the mapping**, then `.\make.ps1 migrate` on local Postgres and `SELECT * FROM stations` returns 10 rows.
-Done when: you've approved, tests are green, and the migration has been applied locally
+Verification: run the script against the real archive. The table shows name, ID, distance, pollutants and 61-day coverage (window ending `today_ist - 4`).
+Done when: tests green, the real run is recorded here, `validate` green
+
+### Phase 4.2b: Seed migration (D8 train-faithful)
+Goal: `stations` holds the 10 model slots in `station_order` order, each with the training location ID, the archive's own name for it, and that location's coordinates.
+Depends on: 4.2a
+Files: `alembic/versions/0002_stations_archive_name_and_seed.py`, `src/aerocast/db/models.py`, `src/aerocast/data/repositories/stations.py`, `tests/integration/test_migrations.py`, `tests/unit/test_repository_records.py`, `README.md`, spec §4
+Tests (written first):
+- `test_migration_0002_seeds_ten_stations_matching_station_order`
+- `test_migration_0002_seeds_training_ids_not_name_matched_ids`
+- `test_migration_0002_archive_name_recorded_for_every_station`
+- `test_migration_round_trip_head_base_still_clean`
+- `test_station_record_requires_archive_name`
+
+Verification: `.\make.ps1 migrate` on local Postgres, then `SELECT id, name, archive_name, openaq_location_id FROM stations` returns 10 rows.
+Done when: tests green, the migration has been applied locally, `validate` green
 
 ### Phase 4.3: CPCB AQI calculation
 Goal: Turn daily pollutant means into a CPCB AQI the same way every time, or null when the data isn't enough.
@@ -90,7 +132,7 @@ Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill 
 Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.
 Negative values occur in the archive (seen for location 8118, probed 2026-12-17). Drop them before the daily mean (`test_ingest_drops_negative_readings_before_daily_mean`).
 Extra tests: `test_gapfill_never_imputes_trailing_days_past_latest_real_day`, `test_ingest_late_file_overwrites_imputed_row_with_real`.
-Depends on: 4.1, 4.2, 4.3
+Depends on: 4.1, 4.2b, 4.3
 Files: `src/aerocast/data/ingest.py`, `tests/unit/test_ingest_gapfill.py`, `tests/integration/test_ingest.py`
 Tests (written first):
 - `test_gapfill_forward_fills_from_prior_db_value_and_flags_imputed`
@@ -426,6 +468,7 @@ A plain-language walkthrough for someone who hasn't seen the code: the request l
 
 | Risk | Mitigation |
 |---|---|
+| The research download script's ID list is shifted, so 7 slots were trained on the neighbouring station's data, and training labels may be shifted too. The adjacency matrix uses the coordinates of the slot names | D8: serve exactly what was trained, store the archive name, disclose it in the README, ADR in Phase 8. Fixing it needs retraining in the research repo |
 | Some of the 10 stations have sparse archive coverage, so the forecast refuses | 4.2 discovery reports 60-day coverage per station. If a station is unusable, **STOP and ask**. Never quietly swap in another station |
 | Unit mismatches (ppb vs µg/m³, CO in µg vs mg) feed garbage values silently | Explicit conversion in `core/units.py`. Unknown units raise. The drift z-score would also catch a scale error |
 | CPCB AQI computed from daily means differs from the AQI used in training | D2 ADR. The drift z-score on `aqi` watches for the gap |
