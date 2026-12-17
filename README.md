@@ -19,7 +19,7 @@ predictions. The two never share code or file paths, and nothing here imports to
 ```
 GitHub Actions (cron, daily 02:30 IST)
    │
-   ├─ POST /internal/ingest   → pull yesterday's OpenAQ data
+   ├─ POST /internal/ingest   → ingest the newest archived days (~72 h publication lag)
    ├─ POST /internal/forecast → run inference, store forecast
    └─ POST /internal/drift    → compare distributions, store result
                     │
@@ -31,7 +31,7 @@ GitHub Actions (cron, daily 02:30 IST)
       │  api/       routes, schemas      │
       │  core/      registry, features,  │
       │             inference, aqi bands │
-      │  data/      openaq client, repos │
+      │  data/      openaq archive, repos│
       │  monitor/   drift, metrics, logs │
       │  db/        models, migrations   │
       └───┬────────────┬─────────────┬───┘
@@ -43,6 +43,21 @@ GitHub Actions (cron, daily 02:30 IST)
 
 Managed free tiers rather than self-hosted sidecars: a 256 MB Fly machine cannot hold
 Postgres, Redis, Prometheus and Grafana alongside the app.
+
+---
+
+## Data freshness
+
+Observations come from the public [OpenAQ S3 archive](https://docs.openaq.org/aws/about)
+(`s3://openaq-data-archive`, no API key), one file per station per day.
+
+The archive is published late. A day's file appears at about 00:00 IST four days later,
+roughly 72 hours after that day ends (seen in the bucket's object timestamps on
+2026-12-17). The daily job therefore works from data that ends four days back:
+
+- the newest day it can ingest on day T is T-4;
+- the 7-day forecast covers T-3 to T+3, so its effective lead time is about 3 to 4 days;
+- nothing is imputed to close that gap, and every forecast carries explicit target dates.
 
 ---
 
@@ -247,7 +262,7 @@ Four tiers, all run by `make validate`:
 4. **Deploy smoke** — post-deploy, CI compares the live `/model-info` version to
    `models/manifest.json`. *(From Phase 7.)*
 
-External HTTP is always mocked with `respx`; the OpenAQ API is never called in tests.
+External HTTP is always mocked with `respx`; the OpenAQ archive is never called in tests.
 
 Coverage floors are per package, declared in `[tool.aerocast.coverage]` in
 `pyproject.toml` and enforced by `scripts/check_coverage.py`. `api/` and `main.py`

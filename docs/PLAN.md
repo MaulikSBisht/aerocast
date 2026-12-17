@@ -13,6 +13,8 @@ Phases 1–3 are done and green: skeleton, persistence, inference. Phase 2 is PR
 | D3 | Drift breach rule | Follows `baseline_stats.json` `drift_check`. Breach when the 30-day-mean z > 3.0, OR PSI > 0.25, but PSI counts only once the trailing window has enough volume. KS is recorded and gauged for information only | Deviates from §6 (30d, PSI>0.2, KS p<0.01). ADR |
 | D4 | KS baseline | One-sample KS against the piecewise-linear CDF rebuilt from the 10-bin histogram. Asymptotic Kolmogorov p-value written in numpy, no scipy | Deviates from §6 "two-sample". ADR |
 | D5 | Spec §2 scaler | Already decided in Phase 3: the artifact uses min-max scaling, and the code follows the artifact | ADR |
+| D6 | Archive lag (2026-12-17; no OpenAQ API key, so the source is the public S3 archive) | The forecast window ends on the latest ingested day, normally T-4. Target dates stay explicit and the README states a 3-4 day effective lead time. Nothing is imputed to close the gap | Spec §5 amended |
+| D7 | Station IDs without a location search (2026-12-17) | Claude researches candidate IDs, the discovery script checks them against the archive, **the user approves** | None |
 
 ### Choices I'm making (no question needed; say if you disagree)
 
@@ -30,7 +32,7 @@ Phases 1–3 are done and green: skeleton, persistence, inference. Phase 2 is PR
 
 **Spec gate:** real data ingested locally, forecast persisted.
 
-**Phase acceptance tests** (written first, in `tests/integration/test_phase4_acceptance.py`, with OpenAQ mocked by respx serving 40 days for all 10 stations):
+**Phase acceptance tests** (written first, in `tests/integration/test_phase4_acceptance.py`, with the archive mocked by respx serving 40 days for all 10 stations):
 - `test_phase4_backfill_then_forecast_serves_seventy_points`: ingest a date range, run the forecast, then `GET /forecast` returns 10 stations × 7 days, with bands and the new `run_id`.
 - `test_phase4_reingest_same_range_is_idempotent`: re-ingesting the same range leaves the row count unchanged and values updated.
 - `test_phase4_internal_routes_reject_missing_or_wrong_token`: all `/internal/*` routes return 401 with the error envelope.
@@ -44,28 +46,19 @@ Tests (written first): `test_api_package_imports_no_sqlalchemy_or_onnxruntime` (
 Verification: `.\make.ps1 test`, with all 334 existing tests passing and none edited
 Done when: new tests green, full suite green, `validate` green
 
-### Phase 4.1: OpenAQ v3 client
-Goal: A typed client fetches locations, sensors and daily aggregates, and copes with timeouts, 5xx errors and 429s.
+### Phase 4.1: OpenAQ S3 archive client + unit conversions
+Goal: A typed client fetches and parses one location-day CSV from the public archive (no auth), and copes with missing days, timeouts, 5xx errors and throttling.
 Depends on: 4.0
-Files: `src/aerocast/data/openaq.py`, `src/aerocast/core/units.py`, `tests/unit/test_openaq.py`, `tests/unit/test_units.py`
-Tests (written first):
-- `test_openaq_sends_api_key_header`
-- `test_openaq_daily_measurements_follows_pagination`
-- `test_openaq_retries_on_5xx_then_succeeds`
-- `test_openaq_gives_up_after_max_retries_raises_upstream_error`
-- `test_openaq_429_waits_retry_after_header` (an injected sleeper records the wait)
-- `test_openaq_429_wait_capped_at_max_backoff`
-- `test_openaq_timeout_is_applied`
-- `test_openaq_malformed_payload_raises_upstream_error`
-- `test_units_ppb_to_ugm3_uses_25c_factors`
-- `test_units_co_ugm3_to_mgm3`
-- `test_units_unknown_unit_raises`
+Files: `src/aerocast/data/openaq.py`, `src/aerocast/core/units.py`, `src/aerocast/api/errors.py` (`UpstreamError`), `src/aerocast/config.py` (drops `openaq_api_key`, adds `openaq_archive_url`), `.env.example`, `.github/workflows/ci.yml`, `tests/unit/test_openaq.py`, `tests/unit/test_units.py`
+Interface: `archive_key(location_id, day)`, `parse_day_csv(raw, location_id, day) -> LocationDay`, `ArchiveClient.fetch_day(location_id, day) -> LocationDay | None` (None on 404)
+Tests (written first): URL and key format, no auth header, 404 returns None, 403 fails without retry, 5xx/503 retry with capped exponential backoff and `Retry-After`, timeout, quoted names with commas, pollutant filtering, UTF-8 `µg/m³`, hour-ending midnight label, rows outside the day or for another location rejected, corrupt gzip, unit conversions, settings without a key, 502 envelope
 
-Verification: one real read-only call with your key, `python -c` fetching one Delhi location's sensors, prints parameters and units. This confirms how the API actually behaves (the day boundary in local time vs UTC, unit strings) before 4.4 relies on it.
-Done when: tests green, the real call succeeds, and the timezone and unit findings are written into the module docstring
+Verification: fetch one real day (location 235, Anand Vihar) from the archive and parse it, and confirm a known-missing day returns None.
+Done when: tests green, the real check succeeds, `validate` green, and the archive findings are in the module docstring
 
 ### Phase 4.2: Station discovery + seed migration ⛔ user checkpoint
 Goal: `stations` holds the 10 model stations with their OpenAQ IDs, in `station_order` order, and you've signed off on the mapping.
+Archive change (D7): the script reads `scripts/station_candidates.json` (researched IDs), lists each candidate's last 60 days of keys with ListObjectsV2 (`list-type=2`, one prefix per month), and downloads one recent day for name, coordinates and pollutants. `ArchiveClient` gains `available_days` here. 235 is confirmed as Anand Vihar.
 Depends on: 4.1
 Files: `scripts/discover_stations.py`, `alembic/versions/0002_seed_stations.py`, `tests/unit/test_discover_stations.py`, `tests/integration/test_migrations.py` (new tests added)
 Tests (written first):
@@ -74,7 +67,7 @@ Tests (written first):
 - `test_migration_0002_seeds_ten_stations_matching_station_order`
 - `test_migration_round_trip_head_base_still_clean`
 
-Verification: run the discovery script against real OpenAQ and show you the candidate table: name, ID, coordinates, which of the 6 pollutants it covers, and the last 60 days of coverage. **STOP for your approval of the mapping**, then `.\make.ps1 migrate` on local Postgres and `SELECT * FROM stations` returns 10 rows.
+Verification: run the discovery script against the real archive and show you the candidate table: name, ID, coordinates, which of the 6 pollutants it covers, and the last 60 days of coverage. **STOP for your approval of the mapping**, then `.\make.ps1 migrate` on local Postgres and `SELECT * FROM stations` returns 10 rows.
 Done when: you've approved, tests are green, and the migration has been applied locally
 
 ### Phase 4.3: CPCB AQI calculation
@@ -94,6 +87,8 @@ Done when: tests green and `validate` green
 
 ### Phase 4.4: Ingestion service
 Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill gaps (setting `imputed=true`), and upsert. Running it again gives the same result.
+Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.
+Extra tests: `test_gapfill_never_imputes_trailing_days_past_latest_real_day`, `test_ingest_late_file_overwrites_imputed_row_with_real`.
 Depends on: 4.1, 4.2, 4.3
 Files: `src/aerocast/data/ingest.py`, `tests/unit/test_ingest_gapfill.py`, `tests/integration/test_ingest.py`
 Tests (written first):
@@ -105,26 +100,27 @@ Tests (written first):
 - `test_ingest_converts_units_before_storing`
 - `test_ingest_range_over_limit_raises_validation_error`
 
-Verification: the integration tests run against testcontainers Postgres with respx serving the OpenAQ payloads.
+Verification: the integration tests run against testcontainers Postgres with respx serving archive files.
 Done when: tests green and `validate` green
 
 ### Phase 4.5: `POST /internal/ingest` + bearer auth
-Goal: An authenticated route that ingests a date range, defaulting to yesterday in IST, with a cap on how wide the range can be.
+Goal: An authenticated route that ingests a date range, with a cap on how wide the range can be. The default is `[today_ist - lag - 6, today_ist - lag]` with `INGEST_LAG_DAYS=4` (non-secret setting, in `.env.example`). `end_date` of today or later returns 422. The response reports `days_without_file`.
 Depends on: 4.4
 Files: `src/aerocast/api/internal.py`, `src/aerocast/api/schemas.py`, `src/aerocast/main.py`, `tests/integration/test_api_internal_ingest.py`
 Tests (written first):
 - `test_ingest_no_token_returns_401_envelope`
 - `test_ingest_wrong_token_returns_401_envelope` (compared with constant-time `hmac.compare_digest`)
-- `test_ingest_default_range_is_yesterday_ist`
+- `test_ingest_default_range_ends_lag_days_before_today_ist`
+- `test_ingest_end_date_today_or_later_returns_422`
 - `test_ingest_start_after_end_returns_422`
 - `test_ingest_returns_counts_upserted_and_imputed`
 - `test_ingest_upstream_failure_returns_502_envelope`
 
-Verification: `make run`, then `curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8000/internal/ingest -d '{"start_date":…,"end_date":…}'` against real OpenAQ backfills 40 days, and the row counts match in psql.
+Verification: `make run`, then `curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8000/internal/ingest -d '{"start_date":…,"end_date":…}'` against the real archive backfills 40 days, and the row counts match in psql.
 Done when: tests green, the real backfill has run, and `validate` green
 
 ### Phase 4.6: Forecast job + `POST /internal/forecast`
-Goal: Build the latest 30-day window from the database, run inference, and save a `forecast_run` with 70 `forecasts` rows. When the data isn't good enough, record a failed run instead.
+Goal: Build the latest 30-day window from the database, run inference, and save a `forecast_run` with 70 `forecasts` rows. When the data isn't good enough, record a failed run instead. The window is anchored on the latest ingested day (D6), and the docstring says so.
 Depends on: 4.5
 Files: `src/aerocast/core/forecast_job.py`, `src/aerocast/api/internal.py`, `src/aerocast/api/schemas.py`, `tests/integration/test_forecast_job.py`
 Tests (written first):
@@ -163,7 +159,7 @@ Done when: tests green, all four Phase 4 acceptance tests green, and the phase g
 - 4.6: adds `test_feature_order_matches_measurement_fields` (registry `scaler.features` vs `MEASUREMENT_FIELDS`); rows are built in registry order. 4.4 forward-fills all 7 fields together, never a partial row.
 - 4.7: `observed_aqi_between` goes in `repositories/observations.py`, not `forecasts.py`. `/forecast/history` returns one item per (run, station, date) with `run_id` and `generated_at`, no dedupe, via a new `list_forecast_history_with_runs`. The existing function is unchanged.
 
-**Phase 4 gate:** acceptance tests, full suite and `.\make.ps1 validate` all green, plus a real local run (Postgres and Redis via `docker run`): backfill ingest from real OpenAQ, then forecast, then `GET /forecast` returns 70 points. Update PROGRESS.md, push, and open a PR.
+**Phase 4 gate:** acceptance tests, full suite and `.\make.ps1 validate` all green, plus a real local run (Postgres and Redis via `docker run`): backfill ingest from the real archive, then forecast, then `GET /forecast` returns 70 points. Update PROGRESS.md, push, and open a PR.
 
 ---
 
@@ -363,7 +359,7 @@ Tests (written first):
 - `test_deploy_uses_secrets_not_literals`
 
 ### Phase 7.4: `daily.yml`
-Goal: A cron at `0 21 * * *` (02:30 IST) plus `workflow_dispatch`, calling the three internal endpoints in sequence with `curl --fail-with-body`.
+Goal: A cron at `0 21 * * *` (02:30 IST) plus `workflow_dispatch`, calling the three internal endpoints in sequence with `curl --fail-with-body`. The ingest call sends no range, so its 7-day lookback picks up late archive files.
 Files: `.github/workflows/daily.yml`, `tests/unit/test_workflows.py`
 Tests (written first):
 - `test_daily_cron_is_0230_ist`
@@ -429,11 +425,12 @@ A plain-language walkthrough for someone who hasn't seen the code: the request l
 
 | Risk | Mitigation |
 |---|---|
-| Some of the 10 stations have sparse OpenAQ coverage, so the forecast refuses | 4.2 discovery reports 60-day coverage per station. If a station is unusable, **STOP and ask**. Never quietly swap in another station |
+| Some of the 10 stations have sparse archive coverage, so the forecast refuses | 4.2 discovery reports 60-day coverage per station. If a station is unusable, **STOP and ask**. Never quietly swap in another station |
 | Unit mismatches (ppb vs µg/m³, CO in µg vs mg) feed garbage values silently | Explicit conversion in `core/units.py`. Unknown units raise. The drift z-score would also catch a scale error |
 | CPCB AQI computed from daily means differs from the AQI used in training | D2 ADR. The drift z-score on `aqi` watches for the gap |
-| How OpenAQ day aggregates align with IST dates | Checked with a real call in 4.1 before ingest depends on it |
-| A long backfill request runs into OpenAQ rate limits or proxy/curl timeouts | The ingest range is capped. Larger backfills run as several chunked calls |
+| How archive day files align with IST dates | Probed 2026-12-17: one file per local day, timestamps `+05:30`, hour-ending labels may include next midnight. 4.1 parses and enforces this |
+| The archive publishes ~72 h late | D6 and the 7-day lookback in 4.5. The README states the lead time |
+| A long backfill request runs into S3 throttling or proxy/curl timeouts | The ingest range is capped. Larger backfills run as several chunked calls |
 | The dummy `baseline_stats.json` schema differs from the real one | 6.3 test checks they match. If not, regenerate deterministically through the committed script |
 | 256 MB Fly machine runs out of memory | Phase 1 image is 335.6 MB on disk. Measure the resident size on Fly in 7.6 |
 

@@ -111,7 +111,7 @@ Add `/predict`, `/model-info`, `/ready`. Validate `/predict` input strictly: exa
 Generate `tests/fixtures/dummy_model.onnx` — a randomly initialized model with the same input and output signature — plus its fixture, with a committed script that regenerates it deterministically. Tier 3 parity tests run against the dummy in CI and against the real artifact in a separate job.
 
 **Phase 4 — data flow.**
-`data/openaq.py` with timeout, retry, and rate-limit backoff. `POST /internal/ingest` (bearer token, idempotent upsert, date-range backfill). `POST /internal/forecast` writing a `forecast_run` plus `forecasts` rows. `GET /forecast` and `GET /forecast/history`. All external HTTP mocked with respx in tests.
+`data/openaq.py` reads the public OpenAQ S3 archive (`s3://openaq-data-archive`, one gzipped CSV per location per day, no auth) over plain HTTPS with `httpx`, with timeout, retry, and throttling backoff. No boto3 and no API key. `POST /internal/ingest` (bearer token, idempotent upsert, date-range backfill; the default range ends `INGEST_LAG_DAYS` before today because the archive publishes ~72 h late, see spec §5 "Data freshness"). `POST /internal/forecast` writing a `forecast_run` plus `forecasts` rows. `GET /forecast` and `GET /forecast/history`. All external HTTP mocked with respx in tests.
 
 **Phase 5 — cache and metrics.**
 Redis caching on `/forecast` keyed by `run_id` so a new run structurally invalidates old entries. All Prometheus metrics from spec §7. Verify the cache hit ratio moves in `/metrics` under repeated reads.
