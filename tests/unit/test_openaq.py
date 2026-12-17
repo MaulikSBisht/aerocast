@@ -314,3 +314,118 @@ def test_parse_header_only_file_raises_upstream_error() -> None:
 def test_parse_corrupt_gzip_raises_upstream_error(raw: bytes) -> None:
     with pytest.raises(UpstreamError):
         parse_day_csv(raw, 235, DAY)
+
+
+LIST_URL = f"{BASE_URL}/"
+
+
+def _listing(*keys: str, next_page: str | None = None) -> bytes:
+    contents = "".join(f"<Contents><Key>{key}</Key></Contents>" for key in keys)
+    more = "<IsTruncated>false</IsTruncated>"
+    if next_page is not None:
+        more = (
+            "<IsTruncated>true</IsTruncated>"
+            f"<NextContinuationToken>{next_page}</NextContinuationToken>"
+        )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        f"{contents}{more}</ListBucketResult>"
+    ).encode()
+
+
+def _prefix(year: int, month: int) -> str:
+    return f"records/csv.gz/locationid=235/year={year}/month={month:02d}/"
+
+
+@respx.mock
+def test_archive_available_days_lists_month_prefixes_in_range(
+    http: httpx.Client, sleeper: _Sleeper
+) -> None:
+    november = respx.get(LIST_URL, params={"list-type": "2", "prefix": _prefix(2026, 11)}).respond(
+        200,
+        content=_listing(archive_key(235, date(2026, 11, 1)), archive_key(235, date(2026, 11, 30))),
+    )
+    december = respx.get(LIST_URL, params={"list-type": "2", "prefix": _prefix(2026, 12)}).respond(
+        200, content=_listing(archive_key(235, date(2026, 12, 13)))
+    )
+
+    days = _client(http, sleeper).available_days(235, date(2026, 11, 15), date(2026, 12, 13))
+
+    assert days == {date(2026, 11, 30), date(2026, 12, 13)}
+    assert november.call_count == 1
+    assert december.call_count == 1
+
+
+@respx.mock
+def test_archive_available_days_follows_continuation_token(
+    http: httpx.Client, sleeper: _Sleeper
+) -> None:
+    route = respx.get(LIST_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200, content=_listing(archive_key(235, date(2026, 12, 1)), next_page="next+page=")
+            ),
+            httpx.Response(200, content=_listing(archive_key(235, date(2026, 12, 2)))),
+        ]
+    )
+
+    days = _client(http, sleeper).available_days(235, date(2026, 12, 1), date(2026, 12, 31))
+
+    assert days == {date(2026, 12, 1), date(2026, 12, 2)}
+    assert route.call_count == 2
+    assert route.calls.last.request.url.params["continuation-token"] == "next+page="
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<ListBucketResult",
+        b"<Error><Code>AccessDenied</Code></Error>",
+        _listing("records/csv.gz/unexpected.txt"),
+        _listing(f"{_prefix(2026, 12)}location-235-20261340.csv.gz"),
+        b'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        b"<IsTruncated>true</IsTruncated></ListBucketResult>",
+    ],
+    ids=["unclosed", "wrong-root", "unknown-key", "impossible-date", "truncated-no-token"],
+)
+@respx.mock
+def test_archive_available_days_malformed_xml_raises_upstream_error(
+    http: httpx.Client, sleeper: _Sleeper, body: bytes
+) -> None:
+    respx.get(LIST_URL).respond(200, content=body)
+
+    with pytest.raises(UpstreamError):
+        _client(http, sleeper).available_days(235, date(2026, 12, 1), date(2026, 12, 31))
+
+
+@respx.mock
+def test_archive_available_days_empty_month_returns_empty_set(
+    http: httpx.Client, sleeper: _Sleeper
+) -> None:
+    respx.get(LIST_URL).respond(200, content=_listing())
+
+    client = _client(http, sleeper)
+
+    assert client.available_days(235, date(2026, 12, 1), date(2026, 12, 31)) == set()
+
+
+@respx.mock
+def test_archive_available_days_missing_bucket_raises_upstream_error(
+    http: httpx.Client, sleeper: _Sleeper
+) -> None:
+    respx.get(LIST_URL).respond(404)
+
+    with pytest.raises(UpstreamError):
+        _client(http, sleeper).available_days(235, date(2026, 12, 1), date(2026, 12, 31))
+
+
+@respx.mock
+def test_archive_available_days_retries_on_5xx(http: httpx.Client, sleeper: _Sleeper) -> None:
+    respx.get(LIST_URL).mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, content=_listing())]
+    )
+
+    _client(http, sleeper).available_days(235, date(2026, 12, 1), date(2026, 12, 31))
+
+    assert sleeper.waits == [1.0]

@@ -3,11 +3,11 @@
 ## Current state
 
 - **Branch:** `feat/phase-4-data-flow` (not pushed)
-- **Last subphase commit:** `d71495e` (4.1)
-- **Tests:** 392 passing
+- **Last subphase commit:** 4.2a, `feat(phase4.2a): station discovery against the OpenAQ archive`
+- **Tests:** 421 passing
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing. D8 is decided
-- **Next:** 4.2a (station discovery tooling), then 4.2b (seed migration)
+- **Next:** 4.2b (seed migration)
 
 ## Context
 
@@ -97,6 +97,32 @@ Tests (written first):
 
 Verification: run the script against the real archive. The table shows name, ID, distance, pollutants and 61-day coverage (window ending `today_ist - 4`).
 Done when: tests green, the real run is recorded here, `validate` green
+
+**Done (2026-12-17, this commit):** `ArchiveClient.available_days` (XML parsing in `data/openaq_listing.py`), `scripts/discover_stations.py` and `scripts/station_candidates.json`. 421 tests pass, `validate` green, image 336.6 MB. The script adds `src/` to its own path, because the package isn't installed in the environment. Real run:
+
+Coverage: 61 days ending 2026-12-13 (today 2026-12-17 IST).
+
+| Slot | ID | Role | Archive name | Lat | Lon | km | Name match | Pollutants | Days |
+|---|---|---|---|---|---|---|---|---|---|
+| anand_vihar | 235 | name | Anand Vihar, New Delhi - DPCC | 28.646835 | 77.316032 | 0.01 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| anand_vihar | 8472 | training | Bawana, Delhi - DPCC | 28.776200 | 77.051074 | 29.57 | no | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| bawana | 8472 | name | Bawana, Delhi - DPCC | 28.776200 | 77.051074 | 1.36 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| bawana | 11603 | training | Chandni Chowk, Delhi - IITM | 28.656756 | 77.227234 | 22.88 | no | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| chandni_chowk | 11603 | name | Chandni Chowk, Delhi - IITM | 28.656756 | 77.227234 | 0.27 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| chandni_chowk | 6931 | training | Dwarka-Sector 8, Delhi - DPCC | 28.571027 | 77.071901 | 18.11 | no | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| dwarka_sector8 | 6931 | name | Dwarka-Sector 8, Delhi - DPCC | 28.571027 | 77.071901 | 0.53 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| dwarka_sector8 | 6924 | training | Indirapuram, Ghaziabad - UPPCB | 28.646233 | 77.358075 | 29.58 | no | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| indirapuram | 6924 | name | Indirapuram, Ghaziabad - UPPCB | 28.646233 | 77.358075 | 0.90 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| indirapuram | 8235 | training | Jahangirpuri, Delhi - DPCC | 28.732820 | 77.170633 | 20.32 | no | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| lodhi_road | 5634 | name | Lodhi Road, New Delhi - IMD | 28.591825 | 77.227307 | 0.03 | yes | co, no2, o3, pm10, pm25 | 58/61 |
+| lodhi_road | 7005 | training | Loni, Ghaziabad - UPPCB | 28.757294 | 77.278792 | 19.04 | no | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| loni | 7005 | name | Loni, Ghaziabad - UPPCB | 28.757294 | 77.278792 | 1.28 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| loni | 8239 | training | Okhla Phase-2, Delhi - DPCC | 28.530785 | 77.271255 | 24.44 | no | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| rohini | 10831 | training+name | Rohini, Delhi - DPCC | 28.732528 | 77.119920 | 1.74 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| sector1_noida | 6980 | training+name | Sector-1, Noida - UPPCB | 28.589247 | 77.321962 | 1.58 | yes | co, no2, o3, pm10, pm25, so2 | 58/61 |
+| wazirpur | 8915 | training+name | Wazirpur, Delhi - DPCC | 28.699793 | 77.165453 | 0.35 | yes | co, no2, o3, pm10, pm25, so2 | 57/61 |
+
+All 7 shifted IDs and the 3 correct ones match the D8 evidence above. One difference from the earlier probe: the newest 5634 file has no SO2. 5634 is only a name candidate and feeds no slot.
 
 ### Phase 4.2b: Seed migration (D8 train-faithful)
 Goal: `stations` holds the 10 model slots in `station_order` order, each with the training location ID, the archive's own name for it, and that location's coordinates.

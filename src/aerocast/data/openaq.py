@@ -34,6 +34,7 @@ from http import HTTPStatus
 import httpx
 
 from aerocast.api.errors import UpstreamError
+from aerocast.data.openaq_listing import month_prefixes, parse_listing
 from aerocast.monitor.logging import get_logger
 
 _logger = get_logger(__name__)
@@ -193,15 +194,49 @@ class ArchiveClient:
         content = self._get(archive_key(location_id, day))
         return None if content is None else parse_day_csv(content, location_id, day)
 
-    def _get(self, key: str) -> bytes | None:
-        """Return an object's bytes, None on 404, retrying 429, 5xx and network errors."""
+    def available_days(self, location_id: int, start: date, end: date) -> set[date]:
+        """List the days in a range for which a location has a file.
+
+        Args:
+            location_id: OpenAQ location ID.
+            start: First day, inclusive.
+            end: Last day, inclusive.
+
+        Returns:
+            The days with a file. Empty when the location has none.
+
+        Raises:
+            UpstreamError: if a listing keeps failing, is refused, or cannot be
+                parsed.
+        """
+        days: set[date] = set()
+        for prefix in month_prefixes(location_id, start, end):
+            token: str | None = None
+            while True:
+                params = {"list-type": "2", "prefix": prefix}
+                if token is not None:
+                    params["continuation-token"] = token
+                body = self._get("", params)
+                if body is None:
+                    raise UpstreamError("OpenAQ archive listing not found", detail=params)
+                page = parse_listing(body, location_id)
+                days.update(day for day in page.days if start <= day <= end)
+                token = page.next_token
+                if token is None:
+                    break
+        return days
+
+    def _get(self, key: str, params: Mapping[str, str] | None = None) -> bytes | None:
+        """Return a response body, None on 404, retrying 429, 5xx and network errors."""
         url = f"{self._base_url}/{key}"
+        # A listing has no object key; its prefix identifies it in logs and errors.
+        target = key or (params or {}).get("prefix", "")
         attempt = 0
         while True:
             status: int | None = None
             headers: Mapping[str, str] = {}
             try:
-                response = self._http.get(url, timeout=self._timeout)
+                response = self._http.get(url, params=params, timeout=self._timeout)
             except httpx.TransportError as error:
                 reason = type(error).__name__
             else:
@@ -217,13 +252,13 @@ class ArchiveClient:
             if attempt >= self._max_retries:
                 break
             delay = self._delay(attempt, headers.get("Retry-After"))
-            _logger.warning("archive_retry", key=key, reason=reason, delay_s=delay)
+            _logger.warning("archive_retry", key=target, reason=reason, delay_s=delay)
             self._sleep(delay)
             attempt += 1
 
         raise UpstreamError(
             "OpenAQ archive request failed",
-            detail={"key": key, "status": status, "reason": reason, "attempts": attempt + 1},
+            detail={"key": target, "status": status, "reason": reason, "attempts": attempt + 1},
         )
 
     def _delay(self, attempt: int, retry_after: str | None) -> float:
