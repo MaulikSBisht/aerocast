@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase R3. PR #3 stacked on #2, CI green on R0
+- **Branch:** `feat/phase-4-data-flow`, last subphase R4. PR #3 stacked on #2, CI green on R0
 - **Open PRs:** #1 (Phase 2) and #2 (Phase 3), not merged
 - **Tests:** 444 passing
 - **`validate`:** green, image 336.6 MB
-- **Blocked:** R4's CO rule waits for the user's choice, now that R1 has the evidence
-- **Next:** R4 (`docs/specs/serving-fidelity.md`, training AQI and daily rules)
+- **Blocked:** R5 waits for the user to run `extract_training_fill.py` on the research repo's `processed/features_matrix.csv`
+- **Next:** R5 (training fill table), then U, then 4.3
 
 ## Audit 2026-12-19 and remediation track
 
@@ -51,9 +51,9 @@ Findings, decisions and amendments in this file. Spec §5/§6/§15 and README "K
 #### R1: Raw training audit ⛔ user runs a script
 A standalone, read-only, stdlib-only `audit_training_raw.py`, never placed in this repo, run by the user against the research repo's raw and processed folders. It reports per station × year × pollutant the count, median, p01/p99 and share outside `preprocess.py` BOUNDS (above all CO > 50), daily coverage at ≥4 hourly values, and the share of days seasonally imputed. Blocks R4's CO rule and the v2 spec's numbers. The pasted summary is recorded here.
 
-**Done (2026-12-19, this commit):** the user ran the script on the 12 raw files (10 slots plus `okhla_phase2` = 17 and `vasundhra` = 5665, which no slot uses). `processed/imputation_report.json` was not available, so the fill share below is from raw coverage. Findings:
+**Done (2026-12-19, 2f232ad):** the user ran the script on the 12 raw files (10 slots plus `okhla_phase2` = 17 and `vasundhra` = 5665, which no slot uses). `processed/imputation_report.json` was not available, so the fill share below is from raw coverage. Findings:
 - **Station IDs:** every slot's raw file carries the D8 training ID (anand_vihar 8472 … wazirpur 8915). D8 confirmed.
-- **Training data has the archive's gap.** Rows exist for 2019 (from about 2019-07; some from 2019-01), 2020, 2021, a little of 2022 (0-132 days by station), nothing in 2023 or 2024, and 2025-02-18 to 28. So the archive and training saw the same data, and R5's climatology from the archive matches training's source.
+- **Training data has the archive's gap.** Rows exist for 2019 (from about 2019-07; some from 2019-01), 2020, 2021, a little of 2022 (0-132 days by station), nothing in 2023 or 2024, and 2025-02-18 to 28. So the archive and training saw the same data, and R5 can use training's own fill (R5 redefined).
 - **Most target days are filled in.** Days with ≥4 valid hours for at least one AQI pollutant, out of 2,251: anand_vihar ~660, bawana ~390, chandni_chowk ~610, dwarka_sector8 ~600, indirapuram ~650, lodhi_road ~670, loni ~610, rohini ~620, sector1_noida ~665, wazirpur ~665 (17-30% observed). Chronological split dates (2,215 windows): validation targets 2023-04-30 to 2024-04-01 hold no observed day; test targets end 2025-02-28 and hold 11. F8 updated.
 - **CO (F2):** 2019-22 CO was µg/m³ (medians 700-1,700) and 86-100% fell outside the 0-50 bound. Kept CO days: 12-76 for nine slots (11 of them the 2025 days, in mg/m³; the rest low µg readings read as mg/m³), 653 for Wazirpur, whose source reported mg/m³ (median 1.1-1.7). The rest was filled with seasonal or series means.
 - **Other gaps:** dwarka_sector8 has no NO2 before 2025; chandni_chowk none in 2021; sector1_noida has only CO in 2022.
@@ -72,14 +72,22 @@ Tests: `test_audit_units_records_label_per_sensor_month`, `test_audit_units_dete
 `core/units.py` gets a rule table keyed by (pollutant, label) with an expected magnitude band, derived from R2. `resolve(pollutant, value, label) -> Resolved(value, rule_id)`. A value outside every band is rejected as `unresolved`, never guessed.
 Tests: `test_units_co_ppb_label_small_values_are_mgm3`, `test_units_co_ugm3_divided_by_1000`, `test_units_no2_ppb_rule_matches_archive_evidence`, `test_units_value_outside_every_band_is_unresolved`, `test_units_mixed_labels_within_one_day_resolved_per_reading`.
 
-**Done (2026-12-19, this commit):** `core/units.py` now exposes `resolve(pollutant, value, label) -> Resolved(value, rule_id)` with the five rules of `docs/data/unit_rules.md`; anything else is `unresolved` (value `None`). `to_model_units` and its tests are removed: they converted `ppb` as true ppb, which R2's evidence contradicts. 444 tests pass, `validate` green, image 336.6 MB. Real check on location 10831: CO daily mean 0.79 mg/m³ (2026-01-05, `ppb`), 1.11 (2026-12-07, `ppb`), 1.36 (2026-12-08, `µg/m³`), 0.93 (2021-01-05, `µg/m³`, hourly file), and 1.00 for 8472 on 2026-12-13; no reading unresolved.
+**Done (2026-12-19, b1bb4ee):** `core/units.py` now exposes `resolve(pollutant, value, label) -> Resolved(value, rule_id)` with the five rules of `docs/data/unit_rules.md`; anything else is `unresolved` (value `None`). `to_model_units` and its tests are removed: they converted `ppb` as true ppb, which R2's evidence contradicts. 444 tests pass, `validate` green, image 336.6 MB. Real check on location 10831: CO daily mean 0.79 mg/m³ (2026-01-05, `ppb`), 1.11 (2026-12-07, `ppb`), 1.36 (2026-12-08, `µg/m³`), 0.93 (2021-01-05, `µg/m³`, hourly file), and 1.00 for 8472 on 2026-12-13; no reading unresolved.
 
 #### R4: Training-fidelity serving (D10)
 `docs/specs/serving-fidelity.md`, one rule per line citing the training source: hourly grouping by hour start in IST; per-hour bounds (pm 0-1000, no2/so2/o3 0-500, co 0-50, revisited after R1); daily mean only with ≥4 valid hours; CPCB-style AQI from daily means as the max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, top breakpoint → 500, capped at 500, no CO; gap fill by interpolation of interior gaps ≤3 days, then station climatology (R5), never after the latest real day, every filled day `imputed=true`. Rewrites 4.3 and 4.4 (see their amendments).
 
-#### R5: Station climatology
-`scripts/build_climatology.py` backfills 2019-01 to 2025-02 (training's span) for the 10 training IDs using R3 and R4 rules, and writes a committed `data/climatology.json` (station × pollutant × day-of-year mean over ±7 days, past years only) plus a coverage report. `core/climatology.py` loads it once at startup.
-Tests: `test_climatology_window_is_plus_minus_seven_days_across_years`, `test_climatology_skips_feb29_in_non_leap_years`, `test_climatology_file_schema_and_station_count`, `test_climatology_fill_marks_imputed`.
+**Done (2026-12-19, this commit):** `docs/specs/serving-fidelity.md` written, every rule citing `preprocess.py` lines. Docs only; 444 tests unchanged. Changes from the plan above, from reading `preprocess.py` closely:
+- **CO (user decision 2026-12-19, "training's CO"):** nine slots always take training's CO fill for that station and calendar day (`co_source: "training_fill"`, not counted as imputed); Wazirpur, which learned real CO, uses observed CO with the 0-50 mg/m³ bound.
+- **Short gaps:** training's `interpolate(method="time", limit=3)` fills the first 3 days of *every* missing run, not only gaps of ≤3 days, and holds the last value for the first 3 days of a run with no later valid day. Serving copies that, looking back 3 days before the window.
+- **AQI input** is `compute_aqi` on the *filled* daily values, as training computed it.
+
+#### R5: Training fill table (redefined 2026-12-19)
+Training had no data in 2023 or 2024 (R1), so `preprocess.py` filled every 2024 day with its seasonal rule over all training years, which is exactly the value that rule gives any later date. The table is therefore training's own 2024 rows, not a rebuild from the archive (the old plan: about 22k GETs, and v3-vs-archive differences).
+- The user runs `extract_training_fill.py` (scratchpad, stdlib only) on the research repo's `processed/features_matrix.csv`. It writes station × feature (pm25, pm10, no2, so2, o3, co, aqi) × calendar day for 2024, and prints, per station and feature, the 2023-vs-2024 difference (expected 0: same rule).
+- The table is committed as package data and loaded once at startup by `core/training_fill.py`.
+- **Check:** the first test window of the parity fixture is 2024-02-26 to 2024-03-26; all 2,100 of its inputs, denormalized, must equal the table.
+Tests: `test_training_fill_schema_has_ten_stations_seven_features_366_days`, `test_training_fill_feb29_uses_2024_value`, `test_training_fill_lookup_by_calendar_day`, and a parity-tier `test_training_fill_matches_parity_fixture_window` (real-artifact job).
 
 #### R6: Input guard (D11), in 4.6
 `core/guards.py`: physical plausibility bands per pollutant with floors and ceilings (for example a daily CO mean below 0.05 mg/m³ is implausible for Delhi), and a per-feature clipped share above 10% from `normalize_window`. A failure persists a failed run with a reason and returns 422 `input_out_of_range`.
@@ -221,7 +229,7 @@ Tests (written first):
 Verification: `.\make.ps1 migrate` on local Postgres, then `SELECT id, name, archive_name, openaq_location_id FROM stations` returns 10 rows.
 Done when: tests green, the migration has been applied locally, `validate` green
 
-**Done (2026-12-17, this commit):** migration `7f3a9c1e5b20` adds `archive_name` and seeds the 10 training IDs. 426 tests pass, `validate` green, image 336.6 MB. Applied to a throwaway `postgres:16`; the SELECT returned 10 rows, slots 0-9, IDs 8472, 11603, 6931, 6924, 8235, 7005, 8239, 10831, 6980, 8915. Deviation: `test_repositories.py` and `test_session_scope.py` assumed an empty `stations` table, so each now clears it in a fixture. No test body or assertion changed.
+**Done (2026-12-17, bf3b0f7):** migration `7f3a9c1e5b20` adds `archive_name` and seeds the 10 training IDs. 426 tests pass, `validate` green, image 336.6 MB. Applied to a throwaway `postgres:16`; the SELECT returned 10 rows, slots 0-9, IDs 8472, 11603, 6931, 6924, 8235, 7005, 8239, 10831, 6980, 8915. Deviation: `test_repositories.py` and `test_session_scope.py` assumed an empty `stations` table, so each now clears it in a fixture. No test body or assertion changed.
 
 ### Phase 4.3: CPCB AQI calculation
 **Amended (audit 2026-12-19, D10):** the AQI follows training, not D2: max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, top breakpoint → 500, capped at 500, no CO, breakpoints copied from `preprocess.py`. Tests below are replaced by `test_training_aqi_excludes_co`, `test_training_aqi_one_pollutant_is_enough`, `test_training_aqi_above_top_breakpoint_is_500` and `test_breakpoints_match_cpcb_table`.
@@ -240,7 +248,7 @@ Verification: `pytest tests/unit/test_aqi.py -v` green. One known day, worked ou
 Done when: tests green and `validate` green
 
 ### Phase 4.4: Ingestion service
-**Amended (audit 2026-12-19, D10):** readings go through R3 unit resolution, then hourly means by hour start in IST, per-hour bounds, and a daily mean only with ≥4 valid hours. Gaps: interior ≤3 days interpolated, then R5 climatology, never after the latest real day; forward fill is dropped. New tests: `test_hourly_grouping_uses_hour_start_ist`, `test_daily_mean_requires_four_valid_hours`, `test_bounds_drop_hours_before_mean`, `test_interior_gap_interpolated_up_to_three_days`, `test_trailing_gap_never_filled`.
+**Amended (audit 2026-12-19, D10):** readings go through R3 unit resolution, then hourly means by hour start in IST, per-hour bounds, and a daily mean only with ≥4 valid hours. Gaps follow `docs/specs/serving-fidelity.md` §6: the first 3 days of every missing run interpolated (or the last value held, for a run with no later valid day), then the R5 training fill table; nothing past the latest real day; forward fill is dropped. CO for nine slots is always the table value (§5). New tests: `test_hourly_grouping_uses_hour_start_ist`, `test_daily_mean_requires_four_valid_hours`, `test_bounds_drop_hours_before_mean`, `test_short_gap_fills_first_three_days_of_any_run`, `test_trailing_run_holds_last_value_three_days`, `test_window_never_extends_past_latest_real_day`, `test_co_uses_training_fill_except_wazirpur`.
 Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill gaps (setting `imputed=true`), and upsert. Running it again gives the same result.
 Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.
 Negative values occur in the archive (seen for location 8118, probed 2026-12-17). Drop them before the daily mean (`test_ingest_drops_negative_readings_before_daily_mean`).

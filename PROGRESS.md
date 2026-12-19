@@ -70,3 +70,4 @@ Verified 15 Dec 2026:
 - 19 Dec 2026: R2 done: archive unit history. The `ppb` label on CO/NO2/SO2 since 2025-02 is wrong (CO is mg/m³, NO2/SO2 are µg/m³), proven by the 2026-12-08 switch back. The archive has no files 2022-11 to 2025-01. Next: R3.
 - 19 Dec 2026: R3 done: unit resolution by evidence (`resolve`), naive ppb conversion removed. Real CO means 0.8-1.4 mg/m³ across all label eras. 444 tests. Next: R4.
 - 19 Dec 2026: R1 done: raw training audit. D8 IDs confirmed; training has no data 2022/23-2025-02-17, so validation has no observed day; CO dropped for 9 of 10 slots. R4's CO rule waits for the user's choice.
+- 19 Dec 2026: R4 done: `docs/specs/serving-fidelity.md`. CO: training's fill for nine slots, observed at Wazirpur (user's choice). R5 redefined: training's own 2024 fill rows replace the archive rebuild; waits for the user's extract.
