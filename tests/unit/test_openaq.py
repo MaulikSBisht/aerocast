@@ -429,3 +429,9 @@ def test_archive_available_days_retries_on_5xx(http: httpx.Client, sleeper: _Sle
     _client(http, sleeper).available_days(235, date(2026, 12, 1), date(2026, 12, 31))
 
     assert sleeper.waits == [1.0]
+
+
+def test_parse_records_sensor_id() -> None:
+    result = parse_day_csv(_payload(_row()), 235, DAY)
+
+    assert result.readings[0].sensor_id == 12235610

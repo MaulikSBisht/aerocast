@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, HEAD `bf3b0f7` (4.2b). Pushed with R0, PR #3 stacked on #2
+- **Branch:** `feat/phase-4-data-flow`, last subphase R2. PR #3 stacked on #2, CI green on R0
 - **Open PRs:** #1 (Phase 2) and #2 (Phase 3), not merged
-- **Tests:** 426 passing
+- **Tests:** 436 passing
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** R1 waits for the user to run the raw training audit. R4's CO rule waits for R1
-- **Next:** R2 (archive unit history), then R3
+- **Next:** R3 (unit resolution from `docs/data/unit_rules.md`)
 
 ## Audit 2026-12-19 and remediation track
 
@@ -46,7 +46,7 @@ Order: **R0 → (R1 ⛔ in parallel) → R2 → R3 → R4 (CO rule waits for R1)
 #### R0: Record the audit and push
 Findings, decisions and amendments in this file. Spec §5/§6/§15 and README "Known limitations". Push `feat/phase-4-data-flow` and open PR #3 (stacked on #2) so CI runs Phase 4.
 
-**Done (2026-12-19, this commit):** docs only; 426 tests unchanged. The audit, D9-D13 and the phase amendments are recorded here; spec gains §5 Transparency, the §6 input guard and §15; README gains Known limitations. Branch pushed and PR #3 opened; CI result recorded in R2's Done record.
+**Done (2026-12-19, cbd9e7d):** docs only; 426 tests unchanged. The audit, D9-D13 and the phase amendments are recorded here; spec gains §5 Transparency, the §6 input guard and §15; README gains Known limitations. Branch pushed and PR #3 opened; CI green on all jobs.
 
 #### R1: Raw training audit ⛔ user runs a script
 A standalone, read-only, stdlib-only `audit_training_raw.py`, never placed in this repo, run by the user against the research repo's raw and processed folders. It reports per station × year × pollutant the count, median, p01/p99 and share outside `preprocess.py` BOUNDS (above all CO > 50), daily coverage at ≥4 hourly values, and the share of days seasonally imputed. Blocks R4's CO rule and the v2 spec's numbers. The pasted summary is recorded here.
@@ -54,6 +54,10 @@ A standalone, read-only, stdlib-only `audit_training_raw.py`, never placed in th
 #### R2: Archive unit history
 `scripts/audit_archive_units.py` samples 2 days per month from 2019-01 to now for the 10 training IDs and records per sensor and month the unit label, count, median and p99. Output: committed `docs/data/archive_units.md` showing every label switch and the values either side of it.
 Tests: `test_audit_units_records_label_per_sensor_month`, `test_audit_units_detects_label_switch_and_reports_both_medians`, `test_audit_units_missing_month_is_reported_not_fatal`.
+
+**Done (2026-12-19, this commit):** `scripts/audit_archive_units.py` (monthly sampling, plus `--daily START END`), parsed readings now carry `sensor_id`, 11 new tests. Outputs committed: `docs/data/archive_units.md`, `docs/data/archive_units_2026-12.md`, and the conclusions in `docs/data/unit_rules.md`. 436 tests pass, `validate` green, image 336.6 MB. Findings:
+- **The `ppb` label is wrong.** From 2025-02 new sensors label CO, NO2 and SO2 as `ppb`; all 10 switched back to `µg/m³` on 2026-12-07/08 with no step in the values. CO `ppb` values are mg/m³ (×1,000 across the switch); NO2 and SO2 `ppb` values are µg/m³ (NO2 week medians 0.6-1.05× across the switch, where true ppb would be 1.88×; SO2 about 1.1×, where true ppb would be 2.62×).
+- **Archive gap.** No station has files from 2022-11 to 2025-01, or from 2019-01 to about 2019-06. The archive therefore covers only part of training's span (2019-01 to 2025-02). This limits R5's climatology to about 2019-07 to 2022-10 and is a question for R1: the raw training CSVs show what the v3 API gave for those years.
 
 #### R3: Unit resolution from evidence
 `core/units.py` gets a rule table keyed by (pollutant, label) with an expected magnitude band, derived from R2. `resolve(pollutant, value, label) -> Resolved(value, rule_id)`. A value outside every band is rejected as `unresolved`, never guessed.

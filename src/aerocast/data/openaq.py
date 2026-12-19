@@ -41,9 +41,9 @@ _logger = get_logger(__name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 POLLUTANTS = frozenset({"pm25", "pm10", "no2", "so2", "o3", "co"})
-_COLUMNS = frozenset({"location_id", "location", "datetime", "lat", "lon"}) | frozenset(
-    {"parameter", "units", "value"}
-)
+_COLUMNS = frozenset(
+    {"location_id", "sensors_id", "location", "datetime", "lat", "lon"}
+) | frozenset({"parameter", "units", "value"})
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,7 @@ class Reading:
     units: str
     value: float
     observed_at: datetime
+    sensor_id: int
 
 
 @dataclass(frozen=True)
@@ -128,7 +129,9 @@ def parse_day_csv(raw: bytes, location_id: int, day: date) -> LocationDay:
             value = float(row["value"])
             if not math.isfinite(value):
                 raise ValueError("value is not finite")
-            readings.append(Reading(row["parameter"], row["units"], value, observed_at))
+            readings.append(
+                Reading(row["parameter"], row["units"], value, observed_at, int(row["sensors_id"]))
+            )
 
         return LocationDay(
             location_id=location_id,
