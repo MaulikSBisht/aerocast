@@ -4,6 +4,7 @@
 **Status:** Approved for implementation
 **Amended:** 2026-12-17. The data source is the public OpenAQ S3 archive instead of the OpenAQ v3 API, because no API key is available. See §3, §5 "Data freshness", §8, §9 and §14.
 **Amended:** 2026-12-17. `stations` gains `archive_name` and is seeded by a migration with the location IDs the training data came from. See §4 "Station mapping".
+**Amended:** 2026-12-19. An audit found serving and training would disagree. Serving now copies training's preprocessing (`docs/specs/serving-fidelity.md`), an input guard refuses implausible windows, forecast responses name the true source station, and §15 lists the known limitations. See §5, §6 and §15.
 **Owner:** Maulik Singh Bisht
 
 ---
@@ -195,6 +196,10 @@ The archive is published late. Day D's file appears at about 00:00 IST on D+4, r
 - Ingest never imputes days after the latest day that has real data. Files missing inside the lag window stay absent.
 - The forecast window ends on the latest ingested day, so it's anchored on the data. Its 7 target dates run from T-3 to T+3, and they're always returned explicitly. The effective lead time is about 3 to 4 days ahead. Nothing is imputed to close the gap.
 
+### Transparency
+
+Every `/forecast` item names its true source: `station: {slot, source_name, source_location_id, latitude, longitude}`, plus `lead_days` (target date minus today in IST) and `imputed_inputs` (filled days in its input window). The response carries `data_through` (window end) and `aqi_method: "cpcb_style_daily_mean"`. `/model-info` lists `known_limitations` (§15).
+
 ### Caching
 
 `GET /forecast` caches on key `forecast:{latest_run_id}:{station|all}` with a 6-hour TTL. Cache is invalidated by the daily forecast job writing a new `run_id`, so stale reads are structurally impossible rather than TTL-dependent.
@@ -211,6 +216,8 @@ Nightly, over the trailing 30 days of observations, per feature:
 Results persist to `drift_runs` and set the Prometheus gauges `aerocast_drift_psi{feature}` and `aerocast_drift_breached{feature}`. Grafana alerts when any feature breaches on two consecutive runs.
 
 The baseline is computed once from the training split and versioned with the model. If the model version changes, the baseline changes with it.
+
+**Input guard.** Before inference, the 30-day raw window is checked against physical plausibility bands per pollutant, with floors as well as ceilings, and against the share of values clipped to the training range. A window that fails is not forecast: the run is stored as failed with its reason. This catches unit errors that drift statistics can't, because v1's training distribution for CO is itself unreliable (§15). A 7-day z-check supplements the 30-day one.
 
 ---
 
@@ -332,3 +339,16 @@ Estimated 3–4 weeks part-time.
 | OpenAQ archive throttling (503 SlowDown), missing day files, ~72 h publication lag, and no location index | The client backs off and retries on 5xx/429. A 404 means no data. Ingest re-reads a 7-day lookback so late files land. Station IDs are researched by hand and approved by the user. The forecast is anchored on the latest ingested day (§5 Data freshness). Ingestion is idempotent and supports backfill by date range. Gaps are forward-filled and flagged with `imputed=true`, and the feature builder refuses to predict if more than 3 of the 30 days are imputed. |
 | Free-tier Postgres or Redis sleeps | `/ready` reports the dependency as down rather than the app crashing. Daily cron wakes them. |
 | Windows dev machine, Linux CI and prod | `.gitattributes` forces LF. `make.ps1` mirrors the Makefile. Docker Desktop required locally for tier 2 tests and the image build. All paths via `pathlib`. |
+
+---
+
+## 15. Known limitations
+
+These hold for model `v1.0.0`. The v2 retrain (Track B, specified in PLAN.md step U) is meant to remove the first four.
+
+- **Shifted stations.** Seven of the ten slots were trained on a neighbouring station's data, and the service feeds the same IDs so inputs match training (§4). The adjacency matrix uses the slot names' coordinates.
+- **CO input.** Training dropped CO readings above 50, assuming mg/m³, while the source reported µg/m³, so most training CO was filled in. The CO feature carries little real information.
+- **Optimistic metrics.** Training filled gaps with seasonal means from all other years, future ones included, before the train/test split, so the published validation error is likely optimistic.
+- **No baseline.** The published error has no persistence or climatology comparison. Live accuracy is reported only next to a persistence baseline, on non-imputed days.
+- **AQI method.** The AQI is CPCB-style, from daily means of PM2.5, PM10, NO2, SO2 and O3. It is not the official CPCB index.
+- **Lead time.** The archive publishes about 72 hours late, so only 3 to 4 of the 7 forecast days are in the future (§5).

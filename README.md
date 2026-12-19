@@ -83,6 +83,20 @@ a forecast for the archive station listed beside it:
 The model's static adjacency matrix was built from the coordinates of the slot names,
 so for those seven slots it doesn't describe where the data comes from either.
 
+### Known limitations
+
+Model `v1.0.0` has flaws that come from its training data, not from this service. The
+service serves it faithfully and says so:
+
+- seven of the ten stations were trained on a neighbouring station's data (table above);
+- the CO input carries little real information, because training discarded most CO readings;
+- the published validation error is likely optimistic, because gap filling used future data;
+- the AQI is CPCB-style, from daily means, not the official index;
+- only 3 to 4 of the 7 forecast days are in the future.
+
+The full list is in [spec §15](docs/specs/2026-09-13-aerocast-design.md#15-known-limitations).
+A retrained v2 that removes the first three is being specified (PLAN.md step U).
+
 ---
 
 ## Local setup

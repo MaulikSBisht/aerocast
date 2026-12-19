@@ -2,12 +2,80 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow` (not pushed)
-- **Last subphase commit:** 4.2b, `feat(phase4.2b): seed stations with the training location IDs`
+- **Branch:** `feat/phase-4-data-flow`, HEAD `bf3b0f7` (4.2b). Pushed with R0, PR #3 stacked on #2
+- **Open PRs:** #1 (Phase 2) and #2 (Phase 3), not merged
 - **Tests:** 426 passing
 - **`validate`:** green, image 336.6 MB
-- **Blocked:** nothing. D8 is decided
-- **Next:** 4.3 (CPCB AQI), after its own plan-mode refinement
+- **Blocked:** R1 waits for the user to run the raw training audit. R4's CO rule waits for R1
+- **Next:** R2 (archive unit history), then R3
+
+## Audit 2026-12-19 and remediation track
+
+An audit of the archive, the research repo's training code (`preprocess.py`, `build_dataset.py`, `download_hourly.py`) and the v1 artifacts found problems that would make aerocast serve confident but wrong forecasts, or claim more than it can back up. The R-steps below fix them before Phase 4 resumes at 4.3.
+
+### Findings
+
+| # | Finding | Evidence |
+|---|---|---|
+| F1 | Archive unit labels change over time for the same sensor. Rohini CO sensor 12235087 is labelled `ppb` with a median of 0.63 in Jan 2026, which behaves like mg/m³, and `µg/m³` with a median of 1790 in Dec 2026. NO2 and SO2 also switch to `ppb`. `core/units.py` would turn CO "ppb" 1.3 into 0.0015 | archive probed 2026-12-19 |
+| F2 | Training discards CO above 50 (`preprocess.py` BOUNDS assume mg/m³), but archive CO for 2019-22 is about 800-2000 µg/m³, so most real CO was probably dropped and filled in. v1's CO input is close to meaningless | preprocess.py; archive samples |
+| F3 | Training AQI is the max of the PM2.5, PM10, NO2, SO2 and O3 sub-indices (no CO), needs one valid pollutant, and is capped at 500. D2 said ≥3 pollutants including CO | preprocess.py `compute_aqi` |
+| F4 | Training daily mean needs ≥4 hourly values (`MIN_HOURLY`) after the bounds filter. Training hours are start-labelled UTC converted to IST, while archive readings are end-labelled and every 15 min | preprocess.py, download_hourly.py |
+| F5 | Training fills gaps by time interpolation (≤3 days), then a seasonal mean (±7 days, all other years, future included), then the series mean, all before the chronological split. Reported metrics leak future information | preprocess.py, build_dataset.py |
+| F6 | 7 of the 10 slots are fed a neighbouring station (D8), and the API gives callers no way to see this | D8 |
+| F7 | Drift rule D3 (30-day z > 3) misses F1: CO z ≈ −0.95. PSI needs 90 days | baseline_stats raw CO mean 5.14, std 5.40 |
+| F8 | Accuracy (val MAE 22.7) is unproven against a baseline and partly scored on imputed targets | F5; no baseline anywhere |
+| F9 | Effective lead time is 3-4 days (D6), disclosed in the README but not in API responses | D6 |
+| F10 | Phase 4 was never pushed, so CI never ran it. PR #1 and PR #2 are still open | `gh pr list` |
+| F11 | No alert if the daily job stops, no recovery runbook (Neon free tier), and `/predict` has no rate limit until 5.5 | this plan |
+
+### Decisions (user, 2026-12-19)
+
+| # | Topic | Decision |
+|---|---|---|
+| D9 | Model path | **Two tracks.** Track A serves v1 honestly now: serving copies training's preprocessing, every flaw is disclosed, and guards refuse bad inputs. Track B is an upstream spec for a v2 retrain that the user runs in the research repo. aerocast swaps to it through the manifest and parity path |
+| D10 | Serving preprocessing | **Training fidelity**, written down in `docs/specs/serving-fidelity.md` (R4). **Supersedes D2** |
+| D11 | Bad inputs | The input guard (R6) fails a forecast run rather than serving it |
+| D12 | v2 swap | Bump `models/manifest.json` and add migration `0003` with name-correct station IDs |
+| D13 | Accuracy claims | Live accuracy is reported only next to a persistence baseline, scored on non-imputed observed days |
+
+### R-steps
+
+Order: **R0 → (R1 ⛔ in parallel) → R2 → R3 → R4 (CO rule waits for R1) → R5 → U → 4.3 (now R4's AQI) → 4.4 → 4.5 → 4.6 (+R6) → 4.7 (+R7).** Each step is a subphase: failing tests first, `validate` green, one commit, and this file's Current state and a Done record in the same commit.
+
+#### R0: Record the audit and push
+Findings, decisions and amendments in this file. Spec §5/§6/§15 and README "Known limitations". Push `feat/phase-4-data-flow` and open PR #3 (stacked on #2) so CI runs Phase 4.
+
+**Done (2026-12-19, this commit):** docs only; 426 tests unchanged. The audit, D9-D13 and the phase amendments are recorded here; spec gains §5 Transparency, the §6 input guard and §15; README gains Known limitations. Branch pushed and PR #3 opened; CI result recorded in R2's Done record.
+
+#### R1: Raw training audit ⛔ user runs a script
+A standalone, read-only, stdlib-only `audit_training_raw.py`, never placed in this repo, run by the user against the research repo's raw and processed folders. It reports per station × year × pollutant the count, median, p01/p99 and share outside `preprocess.py` BOUNDS (above all CO > 50), daily coverage at ≥4 hourly values, and the share of days seasonally imputed. Blocks R4's CO rule and the v2 spec's numbers. The pasted summary is recorded here.
+
+#### R2: Archive unit history
+`scripts/audit_archive_units.py` samples 2 days per month from 2019-01 to now for the 10 training IDs and records per sensor and month the unit label, count, median and p99. Output: committed `docs/data/archive_units.md` showing every label switch and the values either side of it.
+Tests: `test_audit_units_records_label_per_sensor_month`, `test_audit_units_detects_label_switch_and_reports_both_medians`, `test_audit_units_missing_month_is_reported_not_fatal`.
+
+#### R3: Unit resolution from evidence
+`core/units.py` gets a rule table keyed by (pollutant, label) with an expected magnitude band, derived from R2. `resolve(pollutant, value, label) -> Resolved(value, rule_id)`. A value outside every band is rejected as `unresolved`, never guessed.
+Tests: `test_units_co_ppb_label_small_values_are_mgm3`, `test_units_co_ugm3_divided_by_1000`, `test_units_no2_ppb_rule_matches_archive_evidence`, `test_units_value_outside_every_band_is_unresolved`, `test_units_mixed_labels_within_one_day_resolved_per_reading`.
+
+#### R4: Training-fidelity serving (D10)
+`docs/specs/serving-fidelity.md`, one rule per line citing the training source: hourly grouping by hour start in IST; per-hour bounds (pm 0-1000, no2/so2/o3 0-500, co 0-50, revisited after R1); daily mean only with ≥4 valid hours; CPCB-style AQI from daily means as the max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, top breakpoint → 500, capped at 500, no CO; gap fill by interpolation of interior gaps ≤3 days, then station climatology (R5), never after the latest real day, every filled day `imputed=true`. Rewrites 4.3 and 4.4 (see their amendments).
+
+#### R5: Station climatology
+`scripts/build_climatology.py` backfills 2019-01 to 2025-02 (training's span) for the 10 training IDs using R3 and R4 rules, and writes a committed `data/climatology.json` (station × pollutant × day-of-year mean over ±7 days, past years only) plus a coverage report. `core/climatology.py` loads it once at startup.
+Tests: `test_climatology_window_is_plus_minus_seven_days_across_years`, `test_climatology_skips_feb29_in_non_leap_years`, `test_climatology_file_schema_and_station_count`, `test_climatology_fill_marks_imputed`.
+
+#### R6: Input guard (D11), in 4.6
+`core/guards.py`: physical plausibility bands per pollutant with floors and ceilings (for example a daily CO mean below 0.05 mg/m³ is implausible for Delhi), and a per-feature clipped share above 10% from `normalize_window`. A failure persists a failed run with a reason and returns 422 `input_out_of_range`.
+Tests: `test_guard_rejects_co_scaled_1000x_down`, `test_guard_rejects_feature_with_over_ten_percent_clipped`, `test_guard_passes_baseline_like_window`, `test_forecast_job_guard_failure_persists_failed_run`.
+
+#### R7: Transparency in the API, in 4.7
+`/forecast` items gain `station: {slot, source_name, source_location_id, latitude, longitude}`, `lead_days` and `imputed_inputs`. The response gains `data_through` and `aqi_method: "cpcb_style_daily_mean"`. `/model-info` gains `known_limitations` from a committed `docs/specs/known_limitations.json`, mirrored by spec §15.
+Tests: `test_forecast_item_names_true_source_station`, `test_forecast_lead_days_counts_from_today_ist`, `test_model_info_lists_known_limitations`.
+
+#### U: Upstream v2 spec (Track B)
+`docs/upstream/model-v2-requirements.md`, for the user to implement in the research repo: name-correct station IDs (Anand Vihar needs a training-era ID, because 235 has no 2019-24 files), units per `docs/data/archive_units.md` with CO kept in mg/m³, preprocessing identical to `serving-fidelity.md` with past-only climatology, split before imputation, metrics on non-imputed targets with persistence and climatology baselines, and raw per-feature p01/p99 and units added to `baseline_stats.json`. aerocast follow-up (D12): bump the manifest, migration `0003`, regenerate the climatology, `parity-real` green, shorten the known limitations. Numbers come from R1/R2, never invented.
 
 ## Context
 
@@ -18,7 +86,7 @@ Phases 1–3 are done and green: skeleton, persistence, inference. Phase 2 is PR
 | # | Topic | Decision | Spec impact |
 |---|---|---|---|
 | D1 | OpenAQ station IDs | A committed discovery script proposes the 10 location IDs. **The user reviews them** before Alembic data migration `0002` seeds `stations` | None. Fills a gap the spec leaves |
-| D2 | `aqi` feature (OpenAQ has no AQI) | CPCB sub-index AQI from daily means, as pure functions in `core/aqi.py`. Needs ≥3 pollutants including PM2.5 or PM10, otherwise null. The daily mean stands in for the O3/CO 8-h max | Deviation, recorded in an ADR |
+| D2 | `aqi` feature (OpenAQ has no AQI) | **Superseded by D10 (2026-12-19).** CPCB sub-index AQI from daily means, as pure functions in `core/aqi.py`. Needs ≥3 pollutants including PM2.5 or PM10, otherwise null. The daily mean stands in for the O3/CO 8-h max | Deviation, recorded in an ADR |
 | D3 | Drift breach rule | Follows `baseline_stats.json` `drift_check`. Breach when the 30-day-mean z > 3.0, OR PSI > 0.25, but PSI counts only once the trailing window has enough volume. KS is recorded and gauged for information only | Deviates from §6 (30d, PSI>0.2, KS p<0.01). ADR |
 | D4 | KS baseline | One-sample KS against the piecewise-linear CDF rebuilt from the 10-bin histogram. Asymptotic Kolmogorov p-value written in numpy, no scipy | Deviates from §6 "two-sample". ADR |
 | D5 | Spec §2 scaler | Already decided in Phase 3: the artifact uses min-max scaling, and the code follows the artifact | ADR |
@@ -141,6 +209,7 @@ Done when: tests green, the migration has been applied locally, `validate` green
 **Done (2026-12-17, this commit):** migration `7f3a9c1e5b20` adds `archive_name` and seeds the 10 training IDs. 426 tests pass, `validate` green, image 336.6 MB. Applied to a throwaway `postgres:16`; the SELECT returned 10 rows, slots 0-9, IDs 8472, 11603, 6931, 6924, 8235, 7005, 8239, 10831, 6980, 8915. Deviation: `test_repositories.py` and `test_session_scope.py` assumed an empty `stations` table, so each now clears it in a fixture. No test body or assertion changed.
 
 ### Phase 4.3: CPCB AQI calculation
+**Amended (audit 2026-12-19, D10):** the AQI follows training, not D2: max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, top breakpoint → 500, capped at 500, no CO, breakpoints copied from `preprocess.py`. Tests below are replaced by `test_training_aqi_excludes_co`, `test_training_aqi_one_pollutant_is_enough`, `test_training_aqi_above_top_breakpoint_is_500` and `test_breakpoints_match_cpcb_table`.
 Goal: Turn daily pollutant means into a CPCB AQI the same way every time, or null when the data isn't enough.
 Depends on: 4.0
 Files: `src/aerocast/core/aqi.py` (extended), `tests/unit/test_aqi.py` (new tests added)
@@ -156,6 +225,7 @@ Verification: `pytest tests/unit/test_aqi.py -v` green. One known day, worked ou
 Done when: tests green and `validate` green
 
 ### Phase 4.4: Ingestion service
+**Amended (audit 2026-12-19, D10):** readings go through R3 unit resolution, then hourly means by hour start in IST, per-hour bounds, and a daily mean only with ≥4 valid hours. Gaps: interior ≤3 days interpolated, then R5 climatology, never after the latest real day; forward fill is dropped. New tests: `test_hourly_grouping_uses_hour_start_ist`, `test_daily_mean_requires_four_valid_hours`, `test_bounds_drop_hours_before_mean`, `test_interior_gap_interpolated_up_to_three_days`, `test_trailing_gap_never_filled`.
 Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill gaps (setting `imputed=true`), and upsert. Running it again gives the same result.
 Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.
 Negative values occur in the archive (seen for location 8118, probed 2026-12-17). Drop them before the daily mean (`test_ingest_drops_negative_readings_before_daily_mean`).
@@ -191,6 +261,7 @@ Verification: `make run`, then `curl -X POST -H "Authorization: Bearer $TOKEN" l
 Done when: tests green, the real backfill has run, and `validate` green
 
 ### Phase 4.6: Forecast job + `POST /internal/forecast`
+**Amended (audit 2026-12-19, D11):** R6's input guard runs before inference. A failure persists a failed run and returns 422 `input_out_of_range`.
 Goal: Build the latest 30-day window from the database, run inference, and save a `forecast_run` with 70 `forecasts` rows. When the data isn't good enough, record a failed run instead. The window is anchored on the latest ingested day (D6), and the docstring says so.
 Depends on: 4.5
 Files: `src/aerocast/core/forecast_job.py`, `src/aerocast/api/internal.py`, `src/aerocast/api/schemas.py`, `tests/integration/test_forecast_job.py`
@@ -206,6 +277,7 @@ Verification: on the local stack after 4.5, `curl POST /internal/forecast` retur
 Done when: tests green, a real forecast is saved, and `validate` green
 
 ### Phase 4.7: `GET /forecast` and `GET /forecast/history`
+**Amended (audit 2026-12-19):** R7's transparency fields go into the response schemas and `/model-info`.
 Goal: Public reads of the latest successful run, filterable by station and date, and of past predictions next to what was actually observed.
 Depends on: 4.6
 Files: `src/aerocast/api/routes.py`, `src/aerocast/api/schemas.py`, `src/aerocast/data/repositories/forecasts.py` (adds `observed_aqi_between`), `tests/integration/test_api_forecast.py`
@@ -245,6 +317,7 @@ Done when: tests green, all four Phase 4 acceptance tests green, and the phase g
 - `test_phase5_predict_rate_limit_returns_429_envelope`
 
 ### Phase 5.1: Metric definitions + `/metrics`
+**Amended (audit 2026-12-19):** also `aerocast_unit_unresolved_total{pollutant}`, `aerocast_input_guard_failures_total{reason}` and `aerocast_forecast_lead_days`.
 Goal: Every metric in spec §7, plus `aerocast_drift_breached` and `aerocast_drift_z`, is defined in one module and exposed on the endpoint.
 Depends on: Phase 4
 Files: `src/aerocast/monitor/metrics.py`, `src/aerocast/api/routes.py`, `tests/unit/test_metrics.py`
@@ -298,6 +371,7 @@ Verification: start the local stack, `curl /forecast` five times, then `curl /me
 Done when: tests green and `validate` green
 
 ### Phase 5.5: `/predict` rate limit
+**Note (audit 2026-12-19):** `/predict` is unrated until here. Acceptable, because nothing is deployed before Phase 7.
 Goal: A per-IP fixed-window limit backed by Redis. Over the limit returns 429 `rate_limited` with `Retry-After`. If Redis is down, requests are let through.
 Depends on: 5.4
 Files: `src/aerocast/data/cache.py` (`hit_rate_limit`), `src/aerocast/api/routes.py`, `src/aerocast/config.py` (`predict_rate_limit_per_minute`, `client_ip_header`), `.env.example`, `tests/integration/test_predict_rate_limit.py`
@@ -353,6 +427,7 @@ Verification: `pytest -v` green.
 Done when: tests green and `validate` green
 
 ### Phase 6.3: z-score, volume rule, breach decision, baseline loading
+**Amended (audit 2026-12-19, F7):** besides D3, a 7-day window z-check and the guard metrics feed `drift_breached`. Test: `test_drift_short_window_catches_scale_shift`.
 Goal: Decision D3 as a pure function: z of the 30-day mean against 3.0 OR (PSI > 0.25 AND the PSI window has enough volume), with a reason recorded for every outcome. The registry loads `baseline_stats.json` and checks its schema.
 Depends on: 6.2
 Files: `src/aerocast/monitor/drift.py`, `src/aerocast/core/registry.py`, `scripts/generate_dummy_model.py` plus the regenerated dummy `baseline_stats.json` (only if its schema differs from the real one), `tests/unit/test_drift_decision.py`, `tests/unit/test_registry.py` (new tests added)
@@ -430,6 +505,7 @@ Tests (written first):
 - `test_deploy_uses_secrets_not_literals`
 
 ### Phase 7.4: `daily.yml`
+**Amended (audit 2026-12-19, F11):** an `if: failure()` step opens a GitHub issue.
 Goal: A cron at `0 21 * * *` (02:30 IST) plus `workflow_dispatch`, calling the three internal endpoints in sequence with `curl --fail-with-body`. The ingest call sends no range, so its 7-day lookback picks up late archive files.
 Files: `.github/workflows/daily.yml`, `tests/unit/test_workflows.py`
 Tests (written first):
@@ -438,6 +514,7 @@ Tests (written first):
 - `test_daily_uses_bearer_secret`
 
 ### Phase 7.5: Grafana Cloud wiring + dashboard
+**Amended (audit 2026-12-19, F11):** dead-man alerts when `time() - aerocast_ingestion_last_success_timestamp > 36h`, and the same for forecast. `docs/runbook.md` covers the Neon restore window, re-ingest from the archive as recovery, and rollback.
 Goal: Grafana Cloud receives the metrics, and a committed dashboard has the panels from spec §7 plus drift PSI, z and breach per feature, with an alert on two breaches in a row.
 Files: `docs/observability.md`, `docs/grafana/aerocast-dashboard.json`, and possibly config depending on how metrics are collected (open question Q1)
 Tests: `test_dashboard_json_references_only_defined_metric_names` cross-checks against `monitor/metrics.py`
@@ -480,9 +557,11 @@ Files: `loadtest/results/<date>/*.csv` (committed raw evidence)
 Verification: the CSVs exist, and every README number traces back to one of them.
 
 ### Phase 8.4: README
+**Amended (audit 2026-12-19, D13):** `scripts/evaluate_live.py` computes MAE by lead day of stored forecasts against observed non-imputed AQI, next to a persistence baseline (the window's last-day AQI), per station. It runs after ≥14 days live, and the README reports only those numbers.
 Goal: The README covers what the service is, an architecture diagram, local setup in 3 commands, the live URL, and the performance tables, filled only from 8.2 and 8.3 results and the Phase 0 numbers (see Q2), with the machine spec stated. Any figure without a measurement stays empty with a note.
 
 ### Phase 8.5: The five ADRs
+**Amended (audit 2026-12-19):** plus `0006-artifact-driven-deviations` covering D2, D8, D10, D11, F2 and F5.
 `docs/adr/0001-managed-services`, `0002-onnx-over-torchscript`, `0003-sync-sqlalchemy`, `0004-daily-batch-plus-on-demand`, `0005-dummy-model-testing`. The spec deviations D2–D5 get noted in the relevant ADR, or in a sixth ADR, `0006-artifact-driven-deviations`, if you prefer.
 
 ### Phase 8.6: `PROJECT_GUIDE.md`
@@ -498,8 +577,10 @@ A plain-language walkthrough for someone who hasn't seen the code: the request l
 |---|---|
 | The research download script's ID list is shifted, so 7 slots were trained on the neighbouring station's data, and training labels may be shifted too. The adjacency matrix uses the coordinates of the slot names | D8: serve exactly what was trained, store the archive name, disclose it in the README, ADR in Phase 8. Fixing it needs retraining in the research repo |
 | Some of the 10 stations have sparse archive coverage, so the forecast refuses | 4.2 discovery reports 60-day coverage per station. If a station is unusable, **STOP and ask**. Never quietly swap in another station |
-| Unit mismatches (ppb vs µg/m³, CO in µg vs mg) feed garbage values silently | Explicit conversion in `core/units.py`. Unknown units raise. The drift z-score would also catch a scale error |
-| CPCB AQI computed from daily means differs from the AQI used in training | D2 ADR. The drift z-score on `aqi` watches for the gap |
+| Unit labels in the archive change over time and are sometimes wrong (F1) | R2 documents the history, R3 resolves units by evidence and rejects what fits no rule, R6's guard refuses implausible windows. The drift z-score alone would not catch it (F7) |
+| Serving preprocessing differs from training's | D10: `serving-fidelity.md` copies training rule by rule, each citing its source line |
+| v1's CO input is close to meaningless (F2) and its metrics leak future data (F5) | Disclosed in spec §15, the README and `/model-info`. Fixed only by the v2 retrain (D9 Track B) |
+| Accuracy is unproven (F8) | D13: live MAE next to a persistence baseline, non-imputed days only |
 | How archive day files align with IST dates | Probed 2026-12-17: one file per local day, timestamps `+05:30`, hour-ending labels may include next midnight. 4.1 parses and enforces this |
 | The archive publishes ~72 h late | D6 and the 7-day lookback in 4.5. The README states the lead time |
 | A long backfill request runs into S3 throttling or proxy/curl timeouts | The ingest range is capped. Larger backfills run as several chunked calls |
