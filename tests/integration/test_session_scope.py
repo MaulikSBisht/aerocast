@@ -6,17 +6,31 @@ These tests really commit, so each gets its own throwaway database.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, delete
 
 from aerocast.data import repositories as repo
 from aerocast.data.repositories import StationRecord
+from aerocast.db.models import Station
 from aerocast.db.session import build_session_factory, session_scope
 
 pytestmark = pytest.mark.integration
 
 STATION = StationRecord(
-    id=0, openaq_location_id=8118, name="Anand Vihar", latitude=28.6469, longitude=77.3161
+    id=0,
+    openaq_location_id=8118,
+    name="Anand Vihar",
+    archive_name="Anand Vihar, New Delhi - DPCC",
+    latitude=28.6469,
+    longitude=77.3161,
 )
+
+
+@pytest.fixture
+def isolated_migrated_engine(isolated_migrated_engine: Engine) -> Engine:
+    """The throwaway database with the seeded stations removed."""
+    with isolated_migrated_engine.begin() as connection:
+        connection.execute(delete(Station))
+    return isolated_migrated_engine
 
 
 def test_session_scope_commits_when_the_block_completes(

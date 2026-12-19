@@ -10,6 +10,7 @@ import uuid
 from datetime import UTC, date, datetime
 
 import pytest
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,9 +21,16 @@ from aerocast.data.repositories import (
     ObservationRecord,
     StationRecord,
 )
-from aerocast.db.models import ForecastRun
+from aerocast.db.models import ForecastRun, Station
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def session(session: Session) -> Session:
+    """The shared session with the seeded stations cleared, inside its rollback."""
+    session.execute(delete(Station))
+    return session
 
 
 def _station(index: int) -> StationRecord:
@@ -30,6 +38,7 @@ def _station(index: int) -> StationRecord:
         id=index,
         openaq_location_id=8000 + index,
         name=f"Station {index}",
+        archive_name=f"Archive station {index}",
         latitude=28.0 + index / 100,
         longitude=77.0 + index / 100,
     )
@@ -68,7 +77,12 @@ def test_upsert_stations_updates_an_existing_row_in_place(session: Session) -> N
     repo.upsert_stations(session, [_station(0)])
 
     renamed = StationRecord(
-        id=0, openaq_location_id=8000, name="Renamed", latitude=1.0, longitude=2.0
+        id=0,
+        openaq_location_id=8000,
+        name="Renamed",
+        archive_name="Renamed",
+        latitude=1.0,
+        longitude=2.0,
     )
     repo.upsert_stations(session, [renamed])
 

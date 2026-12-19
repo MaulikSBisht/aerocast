@@ -16,7 +16,6 @@ from aerocast.config import get_settings
 TEST_ENV: dict[str, str] = {
     "DATABASE_URL": "postgresql+psycopg://aerocast:aerocast@localhost:5432/aerocast_test",
     "REDIS_URL": "redis://localhost:6379/1",
-    "OPENAQ_API_KEY": "test-openaq-key",
     "INTERNAL_TOKEN": "test-internal-token",
     "MODEL_RELEASE_TAG": "model-v1.0.0",
     "LOG_LEVEL": "INFO",

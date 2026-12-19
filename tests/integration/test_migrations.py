@@ -11,7 +11,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 from aerocast.db.models import Base
 
@@ -126,3 +126,73 @@ def test_forecast_runs_status_check_constraint_is_enforced(empty_database_url: s
     rendered = " ".join(constraint["sqltext"] for constraint in constraints)
     assert "ok" in rendered
     assert "failed" in rendered
+
+
+# The real release's dataset_info.json "station_order" (model-v1.0.0), and the
+# location ID the training data for each slot was downloaded from.
+STATION_ORDER = [
+    "anand_vihar",
+    "bawana",
+    "chandni_chowk",
+    "dwarka_sector8",
+    "indirapuram",
+    "lodhi_road",
+    "loni",
+    "rohini",
+    "sector1_noida",
+    "wazirpur",
+]
+TRAINING_IDS = [8472, 11603, 6931, 6924, 8235, 7005, 8239, 10831, 6980, 8915]
+
+
+def _seeded_stations(url: str) -> list[tuple[int, str, str, int]]:
+    command.upgrade(alembic_config(url), "head")
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text("SELECT id, name, archive_name, openaq_location_id FROM stations ORDER BY id")
+            )
+            return [(row[0], row[1], row[2], row[3]) for row in rows]
+    finally:
+        engine.dispose()
+
+
+def test_migration_0002_seeds_ten_stations_matching_station_order(
+    empty_database_url: str,
+) -> None:
+    rows = _seeded_stations(empty_database_url)
+
+    assert [(row[0], row[1]) for row in rows] == list(enumerate(STATION_ORDER))
+
+
+def test_migration_0002_seeds_training_ids_not_name_matched_ids(
+    empty_database_url: str,
+) -> None:
+    rows = _seeded_stations(empty_database_url)
+
+    assert [row[3] for row in rows] == TRAINING_IDS
+    # Slot 0 is named anand_vihar but was trained on the Bawana station.
+    assert rows[0][3] == 8472
+
+
+def test_migration_0002_archive_name_recorded_for_every_station(
+    empty_database_url: str,
+) -> None:
+    rows = _seeded_stations(empty_database_url)
+
+    names = [row[2] for row in rows]
+    assert len(names) == 10
+    assert all(name.endswith((" - DPCC", " - IITM", " - UPPCB")) for name in names)
+    assert names[0] == "Bawana, Delhi - DPCC"
+
+
+def test_migration_round_trip_head_base_still_clean(empty_database_url: str) -> None:
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    command.downgrade(config, "base")
+    assert _table_names(empty_database_url) & EXPECTED_TABLES == set()
+
+    rows = _seeded_stations(empty_database_url)
+
+    assert len(rows) == 10

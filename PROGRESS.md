@@ -16,7 +16,7 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 | 1 | Skeleton: config, logging, error envelope, /health, Docker, CI, make.ps1 | DONE, pushed (21 Sep) |
 | 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE locally (21 Sep, f341c39), pushed; PR #1 open, CI green |
 | 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE locally (30 Sep, 058b389) pushed; PR #2 (stacked on #1) open, CI green incl. real-artifact parity |
-| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | NOT STARTED |
+| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | IN PROGRESS (4.0-4.2b done; next 4.3, source now the OpenAQ S3 archive) |
 | 5 | Redis cache keyed by run_id + all Prometheus metrics | NOT STARTED |
 | 6 | Drift: PSI + KS, /internal/drift | NOT STARTED |
 | 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | NOT STARTED |
@@ -37,8 +37,11 @@ Verified 15 Dec 2026:
 
 ## Next steps
 1. User merges PR #1, then PR #2 (it retargets to main automatically).
-2. Write docs/PLAN.md: master plan for Phases 4-8, made in plan mode, approved by the user.
-3. Start Phase 4 (data flow).
+2. DONE: docs/PLAN.md, the master plan for Phases 4-8, approved 15 Dec 2026. It records
+   decisions D1-D5 (station discovery + user review, CPCB AQI calc, artifact drift rule,
+   1-sample KS vs histogram CDF, min-max scaler).
+3. Start Phase 4 (data flow) in a fresh session: refine Phase 4 in plan mode against the code,
+   then 4.0 onward. Branch feat/phase-4-data-flow already exists (off feat/phase-3-inference).
 
 ## Rules (short version, full list in CLAUDE.md)
 - One phase per session. Plan mode first, then tests first, then code.
@@ -56,3 +59,15 @@ Verified 15 Dec 2026:
 - 15 Dec 2026: status reconstructed from the GitHub repo. Next: step zero above.
 - 15 Dec 2026: step zero done. Phases 2 and 3 are complete locally; validate and parity-real are green. Not pushed yet. Next: push, then the master plan.
 - 15 Dec 2026: pushed both branches, opened PR #1 (Phase 2) and PR #2 (Phase 3, stacked). CI green on both.
+- 15 Dec 2026: master plan approved and committed as docs/PLAN.md on feat/phase-4-data-flow. Next: Phase 4 refinement in plan mode.
+- 15 Dec 2026: Phase 4 refined and approved (d3d76e8). 4.0 done: repositories split into a package, 5 architecture tests, 339 tests pass, `make.ps1 validate` green, image 336.6 MB, image imports all 22 repository names. Next: 4.1 (needs OPENAQ_API_KEY for the real verification call), acceptance tests after 4.1.
+- 17 Dec 2026: no OpenAQ API key available, so the source changed to the public S3 archive (s3://openaq-data-archive, no auth, ~72 h lag). Spec, CLAUDE.md, PLAN.md and README amended (D6 forecast anchored on data, D7 researched station IDs, 235 = Anand Vihar confirmed). Next: 4.1 archive client.
+- 17 Dec 2026: 4.1 done: S3 archive client + unit conversions, API key removed. 392 tests pass, `make.ps1 validate` green, image 336.6 MB. Real check: location 235, 2026-12-13 parsed (6 pollutants, 88 rows each, 00:45-22:30 IST); 8118 2026-12-11 returns None. Not pushed. Next: 4.2, research candidate station IDs.
+- 17 Dec 2026: probing the archive showed 7 of the 10 training location IDs belong to the neighbouring station. User decided D8 train-faithful (feed each slot the training ID). PLAN.md now has a Current state block, Done records for 4.0 and 4.1, and 4.2 split into 4.2a and 4.2b.
+- 17 Dec 2026: 4.2a done: archive day listing and station discovery script. 421 tests pass, `make.ps1 validate` green, image 336.6 MB. Real run confirms the 7 shifted training IDs. Next: 4.2b seed migration.
+- 17 Dec 2026: 4.2b done: stations seeded with the training location IDs (D8), `archive_name` added, mismatch disclosed in README. 426 tests pass, `make.ps1 validate` green, image 336.6 MB. Not pushed. Next: 4.3.
+- 19 Dec 2026: audit of archive units, training preprocessing and v1 artifacts found 11 problems (PLAN.md "Audit 2026-12-19"). User chose two tracks (D9): serve v1 faithfully with guards and disclosures, and specify a v2 retrain. Remediation steps R0-R7 and U come before 4.3. R0 done: audit recorded, spec §15 and README limitations added, branch pushed.
+- 19 Dec 2026: R2 done: archive unit history. The `ppb` label on CO/NO2/SO2 since 2025-02 is wrong (CO is mg/m³, NO2/SO2 are µg/m³), proven by the 2026-12-08 switch back. The archive has no files 2022-11 to 2025-01. Next: R3.
+- 19 Dec 2026: R3 done: unit resolution by evidence (`resolve`), naive ppb conversion removed. Real CO means 0.8-1.4 mg/m³ across all label eras. 444 tests. Next: R4.
+- 19 Dec 2026: R1 done: raw training audit. D8 IDs confirmed; training has no data 2022/23-2025-02-17, so validation has no observed day; CO dropped for 9 of 10 slots. R4's CO rule waits for the user's choice.
+- 19 Dec 2026: R4 done: `docs/specs/serving-fidelity.md`. CO: training's fill for nine slots, observed at Wazirpur (user's choice). R5 redefined: training's own 2024 fill rows replace the archive rebuild; waits for the user's extract.

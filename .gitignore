@@ -24,3 +24,7 @@ models/*
 
 # Coverage report consumed by scripts/check_coverage.py
 coverage.json
+
+# Research data copied in for audits; never committed
+/raw_station_data/
+/processed/

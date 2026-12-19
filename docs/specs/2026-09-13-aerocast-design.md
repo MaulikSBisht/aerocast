@@ -2,6 +2,9 @@
 
 **Date:** 2026-09-13
 **Status:** Approved for implementation
+**Amended:** 2026-12-17. The data source is the public OpenAQ S3 archive instead of the OpenAQ v3 API, because no API key is available. See §3, §5 "Data freshness", §8, §9 and §14.
+**Amended:** 2026-12-17. `stations` gains `archive_name` and is seeded by a migration with the location IDs the training data came from. See §4 "Station mapping".
+**Amended:** 2026-12-19. An audit found serving and training would disagree. Serving now copies training's preprocessing (`docs/specs/serving-fidelity.md`), an input guard refuses implausible windows, forecast responses name the true source station, and §15 lists the known limitations. See §5, §6 and §15.
 **Owner:** Maulik Singh Bisht
 
 ---
@@ -67,7 +70,7 @@ Phase 0 runs in `delhi-aqi-forecasting`, not here. It produces a GitHub Release 
 ```
 GitHub Actions (cron, daily 02:30 IST)
    │
-   ├─ POST /internal/ingest   → pull yesterday's OpenAQ data
+   ├─ POST /internal/ingest   → ingest the newest archived days (~72 h publication lag)
    ├─ POST /internal/forecast → run inference, store forecast
    └─ POST /internal/drift    → compare distributions, store result
                     │
@@ -99,7 +102,7 @@ Managed free tiers rather than self-hosted sidecars, because a 256 MB Fly machin
 | `core/features.py` | Build a `(1, 30, 10, 7)` array from DB observations. Normalize with the training scaler. Raise on gaps. | repositories |
 | `core/inference.py` | Take a normalized array, run the session, denormalize, return `(7, 10)` with station labels and AQI bands. | registry |
 | `core/aqi.py` | CPCB AQI band mapping. Pure functions. | nothing |
-| `data/openaq.py` | HTTP client for OpenAQ v3. Retries, rate-limit backoff, timeout. | httpx |
+| `data/openaq.py` | HTTPS client for the public OpenAQ S3 archive (`s3://openaq-data-archive`, no auth): fetch and parse one location-day CSV. Retries, throttling backoff, timeout. | httpx |
 | `data/repositories.py` | All SQL. No SQL anywhere else. | SQLAlchemy |
 | `monitor/drift.py` | PSI and KS against `baseline_stats.json`. Pure functions plus one orchestrator. | repositories |
 
@@ -113,7 +116,9 @@ Rule: `api/` never touches SQLAlchemy or onnxruntime directly. It calls `core/` 
 stations(
   id SMALLINT PK,                  -- 0..9, matches model station index
   openaq_location_id INT UNIQUE,
-  name TEXT, latitude, longitude
+  name TEXT,                       -- the model's slot name
+  archive_name TEXT NOT NULL,      -- what the archive calls that location
+  latitude, longitude              -- of the location that feeds the slot
 )
 
 observations(
@@ -151,6 +156,10 @@ drift_runs(
 
 Migrations via Alembic. No hand-edited schema, ever. Index `observations(obs_date)` and `forecasts(target_date)`.
 
+### Station mapping
+
+A migration seeds the 10 rows. Each slot is fed the OpenAQ location ID its training data was downloaded from, even where that location isn't the station the slot is named after. The research repo's ID list is shifted, so this is true of slots 0 to 6. Serving the training IDs keeps the inputs consistent with what the weights learned. Fixing the shift needs retraining, which is outside this repo.
+
 ---
 
 ## 5. API
@@ -177,6 +186,20 @@ All request and response bodies are Pydantic v2 models. `/predict` validates:
 
 Errors use a single envelope: `{"error": {"code": str, "message": str, "detail": dict | null}}`. A `X-Request-ID` header is echoed on every response and included in every log line.
 
+### Data freshness
+
+Observations come from the public OpenAQ archive, which needs no key. It holds one gzipped CSV per location per local day at `records/csv.gz/locationid={id}/year={YYYY}/month={MM}/location-{id}-{YYYYMMDD}.csv.gz`. A day with no file (HTTP 404) means there's no data for that day. It isn't an error.
+
+The archive is published late. Day D's file appears at about 00:00 IST on D+4, roughly 72 hours after the day ends. This was seen in the bucket's object timestamps on 2026-12-17. So when the daily cron runs on day T, the newest available day is T-4.
+
+- `/internal/ingest` with no range given re-ingests the 7 days ending `today_ist - INGEST_LAG_DAYS` (default 4). That way a file that turns up late is picked up on a later run, and real values replace any imputed row. An `end_date` of today or later is rejected with 422.
+- Ingest never imputes days after the latest day that has real data. Files missing inside the lag window stay absent.
+- The forecast window ends on the latest ingested day, so it's anchored on the data. Its 7 target dates run from T-3 to T+3, and they're always returned explicitly. The effective lead time is about 3 to 4 days ahead. Nothing is imputed to close the gap.
+
+### Transparency
+
+Every `/forecast` item names its true source: `station: {slot, source_name, source_location_id, latitude, longitude}`, plus `lead_days` (target date minus today in IST) and `imputed_inputs` (filled days in its input window). The response carries `data_through` (window end) and `aqi_method: "cpcb_style_daily_mean"`. `/model-info` lists `known_limitations` (§15).
+
 ### Caching
 
 `GET /forecast` caches on key `forecast:{latest_run_id}:{station|all}` with a 6-hour TTL. Cache is invalidated by the daily forecast job writing a new `run_id`, so stale reads are structurally impossible rather than TTL-dependent.
@@ -193,6 +216,8 @@ Nightly, over the trailing 30 days of observations, per feature:
 Results persist to `drift_runs` and set the Prometheus gauges `aerocast_drift_psi{feature}` and `aerocast_drift_breached{feature}`. Grafana alerts when any feature breaches on two consecutive runs.
 
 The baseline is computed once from the training split and versioned with the model. If the model version changes, the baseline changes with it.
+
+**Input guard.** Before inference, the 30-day raw window is checked against physical plausibility bands per pollutant, with floors as well as ceilings, and against the share of values clipped to the training range. A window that fails is not forecast: the run is stored as failed with its reason. This catches unit errors that drift statistics can't, because v1's training distribution for CO is itself unreliable (§15). A 7-day z-check supplements the 30-day one.
 
 ---
 
@@ -220,9 +245,11 @@ The baseline is computed once from the training split and versioned with the mod
 Pydantic `Settings` reading from environment only. No config files, no defaults for secrets, fail fast at startup if a required variable is missing.
 
 ```
-DATABASE_URL, REDIS_URL, OPENAQ_API_KEY, INTERNAL_TOKEN,
+DATABASE_URL, REDIS_URL, INTERNAL_TOKEN,
 MODEL_RELEASE_TAG, LOG_LEVEL, ENVIRONMENT
 ```
+
+Non-secret settings with defaults: `OPENAQ_ARCHIVE_URL` (the public bucket's HTTPS endpoint) and `INGEST_LAG_DAYS` (4). The archive needs no credentials.
 
 Local dev uses `.env` (gitignored) plus `.env.example` (committed, no values). Production uses `fly secrets`. CI uses GitHub Actions secrets.
 
@@ -242,7 +269,7 @@ CI has no access to the real model artifact at test time. So the repo commits a 
 
 **Tier 4 — deploy smoke.** After deploy, CI polls `/ready` and `/model-info` and fails the workflow if the reported model version does not match `models/manifest.json`.
 
-External HTTP is always mocked with `respx`. The OpenAQ API is never called in tests.
+External HTTP is always mocked with `respx`. The OpenAQ archive is never called in tests.
 
 Coverage gate: 85% on `core/`, `data/`, `monitor/`. No gate on `api/` wiring.
 
@@ -309,6 +336,19 @@ Estimated 3–4 weeks part-time.
 |---|---|
 | ONNX export fails on `nn.TransformerEncoder` with `norm_first` | Fall back to opset 18, or export encoder layers manually. Decide in Phase 0 before any aerocast work starts. |
 | Fly free tier OOM on model load | Model is ~3 MB; onnxruntime image target is under 400 MB. Measure in Phase 1 and drop to a quantized int8 export if needed. |
-| OpenAQ v3 rate limits or station gaps | Client backs off and retries. Ingestion is idempotent and supports backfill by date range. Gaps are forward-filled and flagged with `imputed=true`, and the feature builder refuses to predict if more than 3 of the 30 days are imputed. |
+| OpenAQ archive throttling (503 SlowDown), missing day files, ~72 h publication lag, and no location index | The client backs off and retries on 5xx/429. A 404 means no data. Ingest re-reads a 7-day lookback so late files land. Station IDs are researched by hand and approved by the user. The forecast is anchored on the latest ingested day (§5 Data freshness). Ingestion is idempotent and supports backfill by date range. Gaps are forward-filled and flagged with `imputed=true`, and the feature builder refuses to predict if more than 3 of the 30 days are imputed. |
 | Free-tier Postgres or Redis sleeps | `/ready` reports the dependency as down rather than the app crashing. Daily cron wakes them. |
 | Windows dev machine, Linux CI and prod | `.gitattributes` forces LF. `make.ps1` mirrors the Makefile. Docker Desktop required locally for tier 2 tests and the image build. All paths via `pathlib`. |
+
+---
+
+## 15. Known limitations
+
+These hold for model `v1.0.0`. The v2 retrain (Track B, specified in PLAN.md step U) is meant to remove the first four.
+
+- **Shifted stations.** Seven of the ten slots were trained on a neighbouring station's data, and the service feeds the same IDs so inputs match training (§4). The adjacency matrix uses the slot names' coordinates.
+- **CO input.** Training dropped CO readings above 50, assuming mg/m³, while the source reported µg/m³ for 2019-22, so nine stations kept CO on 12-76 of 2,251 days and the rest was filled in. Only Wazirpur learned real CO.
+- **Unsupported metrics.** The training data has no rows from 2022 (most stations) to 2025-02-17, and training filled those days with seasonal means from other years before the split. The validation split holds no observed day and the test split 11, so the published error measures fit to the fill, not forecasting skill. Only 17-30% of each station's days were observed.
+- **No baseline.** The published error has no persistence or climatology comparison. Live accuracy is reported only next to a persistence baseline, on non-imputed days.
+- **AQI method.** The AQI is CPCB-style, from daily means of PM2.5, PM10, NO2, SO2 and O3. It is not the official CPCB index.
+- **Lead time.** The archive publishes about 72 hours late, so only 3 to 4 of the 7 forecast days are in the future (§5).

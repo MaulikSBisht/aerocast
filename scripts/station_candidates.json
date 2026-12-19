@@ -1,0 +1,15 @@
+{
+  "source": "Reference coordinates: build_graph.py in delhi-aqi-forecasting. training_id: its download_hourly.py. name_candidates: researched against the OpenAQ archive on 2026-12-17.",
+  "slots": [
+    {"slot": "anand_vihar", "latitude": 28.6469, "longitude": 77.316, "training_id": 8472, "name_candidates": [235]},
+    {"slot": "bawana", "latitude": 28.7774, "longitude": 77.0372, "training_id": 11603, "name_candidates": [8472]},
+    {"slot": "chandni_chowk", "latitude": 28.6563, "longitude": 77.23, "training_id": 6931, "name_candidates": [11603]},
+    {"slot": "dwarka_sector8", "latitude": 28.5672, "longitude": 77.0687, "training_id": 6924, "name_candidates": [6931]},
+    {"slot": "indirapuram", "latitude": 28.6412, "longitude": 77.3509, "training_id": 8235, "name_candidates": [6924]},
+    {"slot": "lodhi_road", "latitude": 28.5921, "longitude": 77.2274, "training_id": 7005, "name_candidates": [5634]},
+    {"slot": "loni", "latitude": 28.75, "longitude": 77.289, "training_id": 8239, "name_candidates": [7005]},
+    {"slot": "rohini", "latitude": 28.748, "longitude": 77.117, "training_id": 10831, "name_candidates": [10831]},
+    {"slot": "sector1_noida", "latitude": 28.5932, "longitude": 77.3375, "training_id": 6980, "name_candidates": [6980]},
+    {"slot": "wazirpur", "latitude": 28.7027, "longitude": 77.164, "training_id": 8915, "name_candidates": [8915]}
+  ]
+}
