@@ -6,8 +6,8 @@
 - **Open PRs:** #1 (Phase 2) and #2 (Phase 3), not merged
 - **Tests:** 444 passing
 - **`validate`:** green, image 336.6 MB
-- **Blocked:** R1 waits for the user to run the raw training audit. R4's CO rule waits for R1
-- **Next:** R4 (`docs/specs/serving-fidelity.md`, training AQI and daily rules), with its CO bounds rule waiting for R1
+- **Blocked:** R4's CO rule waits for the user's choice, now that R1 has the evidence
+- **Next:** R4 (`docs/specs/serving-fidelity.md`, training AQI and daily rules)
 
 ## Audit 2026-12-19 and remediation track
 
@@ -18,13 +18,13 @@ An audit of the archive, the research repo's training code (`preprocess.py`, `bu
 | # | Finding | Evidence |
 |---|---|---|
 | F1 | Archive unit labels change over time for the same sensor. Rohini CO sensor 12235087 is labelled `ppb` with a median of 0.63 in Jan 2026, which behaves like mg/m³, and `µg/m³` with a median of 1790 in Dec 2026. NO2 and SO2 also switch to `ppb`. `core/units.py` would turn CO "ppb" 1.3 into 0.0015 | archive probed 2026-12-19 |
-| F2 | Training discards CO above 50 (`preprocess.py` BOUNDS assume mg/m³), but archive CO for 2019-22 is about 800-2000 µg/m³, so most real CO was probably dropped and filled in. v1's CO input is close to meaningless | preprocess.py; archive samples |
+| F2 | Training discards CO above 50 (`preprocess.py` BOUNDS assume mg/m³), but the source gave 2019-22 CO in µg/m³, so 86-100% of those readings were dropped. Confirmed by R1: 9 of 10 slots kept CO on only 12-76 days of 2,251, mostly junk low readings taken as mg/m³. Only Wazirpur kept real CO (653 days) | preprocess.py; R1 |
 | F3 | Training AQI is the max of the PM2.5, PM10, NO2, SO2 and O3 sub-indices (no CO), needs one valid pollutant, and is capped at 500. D2 said ≥3 pollutants including CO | preprocess.py `compute_aqi` |
 | F4 | Training daily mean needs ≥4 hourly values (`MIN_HOURLY`) after the bounds filter. Training hours are start-labelled UTC converted to IST, while archive readings are end-labelled and every 15 min | preprocess.py, download_hourly.py |
 | F5 | Training fills gaps by time interpolation (≤3 days), then a seasonal mean (±7 days, all other years, future included), then the series mean, all before the chronological split. Reported metrics leak future information | preprocess.py, build_dataset.py |
 | F6 | 7 of the 10 slots are fed a neighbouring station (D8), and the API gives callers no way to see this | D8 |
 | F7 | Drift rule D3 (30-day z > 3) misses F1: CO z ≈ −0.95. PSI needs 90 days | baseline_stats raw CO mean 5.14, std 5.40 |
-| F8 | Accuracy (val MAE 22.7) is unproven against a baseline and partly scored on imputed targets | F5; no baseline anywhere |
+| F8 | Accuracy (val MAE 22.7) is scored on filled-in targets, not observations. R1: the training data has no rows from 2022 (most stations) to 2025-02-17, so the validation split has **no** observed day and the test split has 11 (2025-02-18 to 28). The published error measures fit to the seasonal fill, not forecasting skill | R1; F5 |
 | F9 | Effective lead time is 3-4 days (D6), disclosed in the README but not in API responses | D6 |
 | F10 | Phase 4 was never pushed, so CI never ran it. PR #1 and PR #2 are still open | `gh pr list` |
 | F11 | No alert if the daily job stops, no recovery runbook (Neon free tier), and `/predict` has no rate limit until 5.5 | this plan |
@@ -50,6 +50,15 @@ Findings, decisions and amendments in this file. Spec §5/§6/§15 and README "K
 
 #### R1: Raw training audit ⛔ user runs a script
 A standalone, read-only, stdlib-only `audit_training_raw.py`, never placed in this repo, run by the user against the research repo's raw and processed folders. It reports per station × year × pollutant the count, median, p01/p99 and share outside `preprocess.py` BOUNDS (above all CO > 50), daily coverage at ≥4 hourly values, and the share of days seasonally imputed. Blocks R4's CO rule and the v2 spec's numbers. The pasted summary is recorded here.
+
+**Done (2026-12-19, this commit):** the user ran the script on the 12 raw files (10 slots plus `okhla_phase2` = 17 and `vasundhra` = 5665, which no slot uses). `processed/imputation_report.json` was not available, so the fill share below is from raw coverage. Findings:
+- **Station IDs:** every slot's raw file carries the D8 training ID (anand_vihar 8472 … wazirpur 8915). D8 confirmed.
+- **Training data has the archive's gap.** Rows exist for 2019 (from about 2019-07; some from 2019-01), 2020, 2021, a little of 2022 (0-132 days by station), nothing in 2023 or 2024, and 2025-02-18 to 28. So the archive and training saw the same data, and R5's climatology from the archive matches training's source.
+- **Most target days are filled in.** Days with ≥4 valid hours for at least one AQI pollutant, out of 2,251: anand_vihar ~660, bawana ~390, chandni_chowk ~610, dwarka_sector8 ~600, indirapuram ~650, lodhi_road ~670, loni ~610, rohini ~620, sector1_noida ~665, wazirpur ~665 (17-30% observed). Chronological split dates (2,215 windows): validation targets 2023-04-30 to 2024-04-01 hold no observed day; test targets end 2025-02-28 and hold 11. F8 updated.
+- **CO (F2):** 2019-22 CO was µg/m³ (medians 700-1,700) and 86-100% fell outside the 0-50 bound. Kept CO days: 12-76 for nine slots (11 of them the 2025 days, in mg/m³; the rest low µg readings read as mg/m³), 653 for Wazirpur, whose source reported mg/m³ (median 1.1-1.7). The rest was filled with seasonal or series means.
+- **Other gaps:** dwarka_sector8 has no NO2 before 2025; chandni_chowk none in 2021; sector1_noida has only CO in 2022.
+- **2025 values** (CO 0.75-1.5, NO2 25-91, SO2 6-19) match the R3 rules: v3 CO was mg/m³, NO2 and SO2 µg/m³.
+- **Model sensitivity to CO** (real artifact, parity fixture, CO fixed for all 30 days and 10 stations): mean |ΔAQI| 7.3 at 0 mg/m³, 5.8 at 1, 0.95 at 5, 55.6 at 20, 173 at 50. A +20% step in every input moves AQI by 0.6-3.9 for pollutants and 18.5 for AQI itself. Real CO (~1 mg/m³) therefore sits below where training put most CO and shifts forecasts by about 6 AQI points.
 
 #### R2: Archive unit history
 `scripts/audit_archive_units.py` samples 2 days per month from 2019-01 to now for the 10 training IDs and records per sensor and month the unit label, count, median and p99. Output: committed `docs/data/archive_units.md` showing every label switch and the values either side of it.

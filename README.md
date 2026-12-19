@@ -89,8 +89,8 @@ Model `v1.0.0` has flaws that come from its training data, not from this service
 service serves it faithfully and says so:
 
 - seven of the ten stations were trained on a neighbouring station's data (table above);
-- the CO input carries little real information, because training discarded most CO readings;
-- the published validation error is likely optimistic, because gap filling used future data;
+- the CO input carries little real information: training discarded CO for nine of the ten stations;
+- the published validation error is not a measure of forecasting skill: the training data has no observations from 2022 to February 2025, so the validation days were all filled in;
 - the AQI is CPCB-style, from daily means, not the official index;
 - only 3 to 4 of the 7 forecast days are in the future.
 

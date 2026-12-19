@@ -347,8 +347,8 @@ Estimated 3–4 weeks part-time.
 These hold for model `v1.0.0`. The v2 retrain (Track B, specified in PLAN.md step U) is meant to remove the first four.
 
 - **Shifted stations.** Seven of the ten slots were trained on a neighbouring station's data, and the service feeds the same IDs so inputs match training (§4). The adjacency matrix uses the slot names' coordinates.
-- **CO input.** Training dropped CO readings above 50, assuming mg/m³, while the source reported µg/m³, so most training CO was filled in. The CO feature carries little real information.
-- **Optimistic metrics.** Training filled gaps with seasonal means from all other years, future ones included, before the train/test split, so the published validation error is likely optimistic.
+- **CO input.** Training dropped CO readings above 50, assuming mg/m³, while the source reported µg/m³ for 2019-22, so nine stations kept CO on 12-76 of 2,251 days and the rest was filled in. Only Wazirpur learned real CO.
+- **Unsupported metrics.** The training data has no rows from 2022 (most stations) to 2025-02-17, and training filled those days with seasonal means from other years before the split. The validation split holds no observed day and the test split 11, so the published error measures fit to the fill, not forecasting skill. Only 17-30% of each station's days were observed.
 - **No baseline.** The published error has no persistence or climatology comparison. Live accuracy is reported only next to a persistence baseline, on non-imputed days.
 - **AQI method.** The AQI is CPCB-style, from daily means of PM2.5, PM10, NO2, SO2 and O3. It is not the official CPCB index.
 - **Lead time.** The archive publishes about 72 hours late, so only 3 to 4 of the 7 forecast days are in the future (§5).
