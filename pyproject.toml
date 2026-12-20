@@ -56,7 +56,7 @@ files = ["src/aerocast", "scripts"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["testcontainers.*", "fakeredis.*"]
+module = ["testcontainers.*", "fakeredis.*", "onnxruntime.*", "onnx.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
