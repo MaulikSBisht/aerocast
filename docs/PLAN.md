@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase R5. PR #3 stacked on #2, CI green on R0
-- **Open PRs:** #1 (Phase 2) and #2 (Phase 3), not merged
+- **Branch:** `feat/phase-4-data-flow`, last subphase U. PR #3 CI green through R5
+- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
 - **Tests:** 456 passing
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** U (`docs/upstream/model-v2-requirements.md`), then 4.3 (training AQI)
+- **Next:** 4.3 (training AQI, R4 §8), then 4.4
 
 ## Audit 2026-12-19 and remediation track
 
@@ -89,7 +89,7 @@ Training had no data in 2023 or 2024 (R1), so `preprocess.py` filled every 2024 
 - **Check:** the first test window of the parity fixture is 2024-02-26 to 2024-03-26; all 2,100 of its inputs, denormalized, must equal the table.
 Tests: `test_training_fill_schema_has_ten_stations_seven_features_366_days`, `test_training_fill_feb29_uses_2024_value`, `test_training_fill_lookup_by_calendar_day`, and a parity-tier `test_training_fill_matches_parity_fixture_window` (real-artifact job).
 
-**Done (2026-12-20, this commit):** the user ran the extract on `features_matrix.csv` (11 stations; vasundhra dropped). 2023 and 2024 values are identical for every station and feature, as the rule predicts. Committed as `src/aerocast/core/training_fill.json` (package data, rounded to 6 decimals, 461 KB) with `core/training_fill.py` (`load_training_fill`, `TrainingFill.value(slot, feature, day)`; schema checks for 10 slots in model order, 7 features, 366 finite non-negative values). **Check:** all 2,100 inputs of the real parity fixture's window match the table (max normalized diff 6.6e-8 before rounding; the parity test uses atol 1e-6 and passes against `models/`). Shapes worth knowing: CO fill at bawana is 0 for over half the year and at dwarka_sector8 has a median of 13 mg/m³ (junk training values); dwarka NO2 and anand_vihar SO2 have only 20 distinct values (mostly the series mean). 456 tests pass (1 parity test skipped on the dummy bundle by design), `validate` green, image 336.6 MB, and the table loads inside the image.
+**Done (2026-12-20, a7afab6):** the user ran the extract on `features_matrix.csv` (11 stations; vasundhra dropped). 2023 and 2024 values are identical for every station and feature, as the rule predicts. Committed as `src/aerocast/core/training_fill.json` (package data, rounded to 6 decimals, 461 KB) with `core/training_fill.py` (`load_training_fill`, `TrainingFill.value(slot, feature, day)`; schema checks for 10 slots in model order, 7 features, 366 finite non-negative values). **Check:** all 2,100 inputs of the real parity fixture's window match the table (max normalized diff 6.6e-8 before rounding; the parity test uses atol 1e-6 and passes against `models/`). Shapes worth knowing: CO fill at bawana is 0 for over half the year and at dwarka_sector8 has a median of 13 mg/m³ (junk training values); dwarka NO2 and anand_vihar SO2 have only 20 distinct values (mostly the series mean). 456 tests pass (1 parity test skipped on the dummy bundle by design), `validate` green, image 336.6 MB, and the table loads inside the image.
 
 #### R6: Input guard (D11), in 4.6
 `core/guards.py`: physical plausibility bands per pollutant with floors and ceilings (for example a daily CO mean below 0.05 mg/m³ is implausible for Delhi), and a per-feature clipped share above 10% from `normalize_window`. A failure persists a failed run with a reason and returns 422 `input_out_of_range`.
@@ -101,6 +101,8 @@ Tests: `test_forecast_item_names_true_source_station`, `test_forecast_lead_days_
 
 #### U: Upstream v2 spec (Track B)
 `docs/upstream/model-v2-requirements.md`, for the user to implement in the research repo: name-correct station IDs (Anand Vihar needs a training-era ID, because 235 has no 2019-24 files), units per `docs/data/archive_units.md` with CO kept in mg/m³, preprocessing identical to `serving-fidelity.md` with past-only climatology, split before imputation, metrics on non-imputed targets with persistence and climatology baselines, and raw per-feature p01/p99 and units added to `baseline_stats.json`. aerocast follow-up (D12): bump the manifest, migration `0003`, regenerate the climatology, `parity-real` green, shorten the known limitations. Numbers come from R1/R2, never invented.
+
+**Done (2026-12-20, this commit):** `docs/upstream/model-v2-requirements.md`: the v1 problems with evidence; the archive as the single source with the R3 unit rules and no window across the 2022-11 to 2025-01 gap; name-correct IDs per slot; train-split-only climatology and scaler, split before filling; usable windows (≤3 filled input days, observed targets); MAE/RMSE per lead day next to persistence and climatology baselines, with v2 replacing v1 only if it beats persistence; the release additions (`training_fill.json`, raw p01/p99 and units, split dates); aerocast's swap steps (D12). Left to the user: the anand_vihar ID (235 has no 2019-24 files) and lodhi_road SO2 (5634 reports none). Docs only; 456 tests unchanged.
 
 ## Context
 

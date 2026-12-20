@@ -72,3 +72,4 @@ Verified 15 Dec 2026:
 - 19 Dec 2026: R1 done: raw training audit. D8 IDs confirmed; training has no data 2022/23-2025-02-17, so validation has no observed day; CO dropped for 9 of 10 slots. R4's CO rule waits for the user's choice.
 - 19 Dec 2026: R4 done: `docs/specs/serving-fidelity.md`. CO: training's fill for nine slots, observed at Wazirpur (user's choice). R5 redefined: training's own 2024 fill rows replace the archive rebuild; waits for the user's extract.
 - 20 Dec 2026: R5 done: training fill table from the user's extract, matching all 2,100 real parity-fixture inputs. 456 tests. Next: U, then 4.3.
+- 20 Dec 2026: PRs #1 and #2 merged into main; #3 retargeted. U done: v2 retrain requirements (anand_vihar ID and lodhi_road SO2 left to the user). Next: 4.3.
