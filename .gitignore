@@ -21,3 +21,6 @@ htmlcov/
 # Model artifacts are downloaded from a GitHub Release, never committed.
 models/*
 !models/manifest.json
+
+# Coverage report consumed by scripts/check_coverage.py
+coverage.json
