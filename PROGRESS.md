@@ -71,3 +71,4 @@ Verified 15 Dec 2026:
 - 19 Dec 2026: R3 done: unit resolution by evidence (`resolve`), naive ppb conversion removed. Real CO means 0.8-1.4 mg/m³ across all label eras. 444 tests. Next: R4.
 - 19 Dec 2026: R1 done: raw training audit. D8 IDs confirmed; training has no data 2022/23-2025-02-17, so validation has no observed day; CO dropped for 9 of 10 slots. R4's CO rule waits for the user's choice.
 - 19 Dec 2026: R4 done: `docs/specs/serving-fidelity.md`. CO: training's fill for nine slots, observed at Wazirpur (user's choice). R5 redefined: training's own 2024 fill rows replace the archive rebuild; waits for the user's extract.
+- 20 Dec 2026: R5 done: training fill table from the user's extract, matching all 2,100 real parity-fixture inputs. 456 tests. Next: U, then 4.3.

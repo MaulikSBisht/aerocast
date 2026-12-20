@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase R4. PR #3 stacked on #2, CI green on R0
+- **Branch:** `feat/phase-4-data-flow`, last subphase R5. PR #3 stacked on #2, CI green on R0
 - **Open PRs:** #1 (Phase 2) and #2 (Phase 3), not merged
-- **Tests:** 444 passing
+- **Tests:** 456 passing
 - **`validate`:** green, image 336.6 MB
-- **Blocked:** R5 waits for the user to run `extract_training_fill.py` on the research repo's `processed/features_matrix.csv`
-- **Next:** R5 (training fill table), then U, then 4.3
+- **Blocked:** nothing
+- **Next:** U (`docs/upstream/model-v2-requirements.md`), then 4.3 (training AQI)
 
 ## Audit 2026-12-19 and remediation track
 
@@ -77,7 +77,7 @@ Tests: `test_units_co_ppb_label_small_values_are_mgm3`, `test_units_co_ugm3_divi
 #### R4: Training-fidelity serving (D10)
 `docs/specs/serving-fidelity.md`, one rule per line citing the training source: hourly grouping by hour start in IST; per-hour bounds (pm 0-1000, no2/so2/o3 0-500, co 0-50, revisited after R1); daily mean only with ≥4 valid hours; CPCB-style AQI from daily means as the max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, top breakpoint → 500, capped at 500, no CO; gap fill by interpolation of interior gaps ≤3 days, then station climatology (R5), never after the latest real day, every filled day `imputed=true`. Rewrites 4.3 and 4.4 (see their amendments).
 
-**Done (2026-12-19, this commit):** `docs/specs/serving-fidelity.md` written, every rule citing `preprocess.py` lines. Docs only; 444 tests unchanged. Changes from the plan above, from reading `preprocess.py` closely:
+**Done (2026-12-19, 0f9f737):** `docs/specs/serving-fidelity.md` written, every rule citing `preprocess.py` lines. Docs only; 444 tests unchanged. Changes from the plan above, from reading `preprocess.py` closely:
 - **CO (user decision 2026-12-19, "training's CO"):** nine slots always take training's CO fill for that station and calendar day (`co_source: "training_fill"`, not counted as imputed); Wazirpur, which learned real CO, uses observed CO with the 0-50 mg/m³ bound.
 - **Short gaps:** training's `interpolate(method="time", limit=3)` fills the first 3 days of *every* missing run, not only gaps of ≤3 days, and holds the last value for the first 3 days of a run with no later valid day. Serving copies that, looking back 3 days before the window.
 - **AQI input** is `compute_aqi` on the *filled* daily values, as training computed it.
@@ -88,6 +88,8 @@ Training had no data in 2023 or 2024 (R1), so `preprocess.py` filled every 2024 
 - The table is committed as package data and loaded once at startup by `core/training_fill.py`.
 - **Check:** the first test window of the parity fixture is 2024-02-26 to 2024-03-26; all 2,100 of its inputs, denormalized, must equal the table.
 Tests: `test_training_fill_schema_has_ten_stations_seven_features_366_days`, `test_training_fill_feb29_uses_2024_value`, `test_training_fill_lookup_by_calendar_day`, and a parity-tier `test_training_fill_matches_parity_fixture_window` (real-artifact job).
+
+**Done (2026-12-20, this commit):** the user ran the extract on `features_matrix.csv` (11 stations; vasundhra dropped). 2023 and 2024 values are identical for every station and feature, as the rule predicts. Committed as `src/aerocast/core/training_fill.json` (package data, rounded to 6 decimals, 461 KB) with `core/training_fill.py` (`load_training_fill`, `TrainingFill.value(slot, feature, day)`; schema checks for 10 slots in model order, 7 features, 366 finite non-negative values). **Check:** all 2,100 inputs of the real parity fixture's window match the table (max normalized diff 6.6e-8 before rounding; the parity test uses atol 1e-6 and passes against `models/`). Shapes worth knowing: CO fill at bawana is 0 for over half the year and at dwarka_sector8 has a median of 13 mg/m³ (junk training values); dwarka NO2 and anand_vihar SO2 have only 20 distinct values (mostly the series mean). 456 tests pass (1 parity test skipped on the dummy bundle by design), `validate` green, image 336.6 MB, and the table loads inside the image.
 
 #### R6: Input guard (D11), in 4.6
 `core/guards.py`: physical plausibility bands per pollutant with floors and ceilings (for example a daily CO mean below 0.05 mg/m³ is implausible for Delhi), and a per-feature clipped share above 10% from `normalize_window`. A failure persists a failed run with a reason and returns 422 `input_out_of_range`.
