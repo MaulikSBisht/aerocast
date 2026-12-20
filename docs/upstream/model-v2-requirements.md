@@ -104,7 +104,7 @@ The v1 contract stays: `aqi_model.onnx` (inputs `x` [1, 30, N, 7] and `A0` [N, N
 ## 7. What aerocast does when v2 is released
 
 1. Bump `models/manifest.json` to the v2 release; `scripts/fetch_model.py` verifies the hashes.
-2. Migration `0003` sets each slot's location ID and archive name to §2's table.
+2. Migration `0004` sets each slot's location ID and archive name to §2's table.
 3. Replace `core/training_fill.json` with the release's table; drop the CO exception
    (serving-fidelity §5) since v2 learned real CO.
 4. The `parity-real` CI job must pass against the new artifact.

@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase 4.3. PR #3 CI green through U
+- **Branch:** `feat/phase-4-data-flow`, last subphase 4.4a. PR #3 CI green through U
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 482 passing
+- **Tests:** 504 passing
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 4.4 (ingestion with serving-fidelity rules); one design question first: where gap filling runs
+- **Next:** 4.4b (migration 0003: drop `observations.imputed`), then 4.4c (ingest service)
 
 ## Audit 2026-12-19 and remediation track
 
@@ -36,7 +36,7 @@ An audit of the archive, the research repo's training code (`preprocess.py`, `bu
 | D9 | Model path | **Two tracks.** Track A serves v1 honestly now: serving copies training's preprocessing, every flaw is disclosed, and guards refuse bad inputs. Track B is an upstream spec for a v2 retrain that the user runs in the research repo. aerocast swaps to it through the manifest and parity path |
 | D10 | Serving preprocessing | **Training fidelity**, written down in `docs/specs/serving-fidelity.md` (R4). **Supersedes D2** |
 | D11 | Bad inputs | The input guard (R6) fails a forecast run rather than serving it |
-| D12 | v2 swap | Bump `models/manifest.json` and add migration `0003` with name-correct station IDs |
+| D12 | v2 swap | Bump `models/manifest.json` and add migration `0004` with name-correct station IDs (`0003` went to 4.4b) |
 | D13 | Accuracy claims | Live accuracy is reported only next to a persistence baseline, scored on non-imputed observed days |
 
 ### R-steps
@@ -251,9 +251,15 @@ Tests (written first):
 Verification: `pytest tests/unit/test_aqi.py -v` green. One known day, worked out by hand, appears in the test docstring.
 Done when: tests green and `validate` green
 
-**Done (2026-12-20, this commit):** `core/aqi.py` gains `BREAKPOINTS` (copied from `preprocess.py` l. 71-111, CO left out), `sub_index` and `training_aqi`: max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, 500 above the top segment, capped at 500, `None` with no pollutant; negative or non-finite values raise. 26 new tests: hand-computed breakpoints, a worked day (AQI 234.0), CO excluded, and a real check that `training_aqi` on the committed training fill's pollutants reproduces its `aqi` column on all 3,660 station-days (abs 1e-5). 482 tests pass (1 skipped by design), `validate` green, image 336.6 MB; PR #3 CI green including the real-artifact parity job.
+**Done (2026-12-20, 99b905a):** `core/aqi.py` gains `BREAKPOINTS` (copied from `preprocess.py` l. 71-111, CO left out), `sub_index` and `training_aqi`: max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, 500 above the top segment, capped at 500, `None` with no pollutant; negative or non-finite values raise. 26 new tests: hand-computed breakpoints, a worked day (AQI 234.0), CO excluded, and a real check that `training_aqi` on the committed training fill's pollutants reproduces its `aqi` column on all 3,660 station-days (abs 1e-5). 482 tests pass (1 skipped by design), `validate` green, image 336.6 MB; PR #3 CI green including the real-artifact parity job.
 
 ### Phase 4.4: Ingestion service
+**Amended (2026-12-20, user decision):** gap filling runs **at window build**, not at ingest. `observations` stores only observed daily values (null when missing); the forecast job fills the 30-day window plus 3 days of lookback with a pure function and the R5 table, so a late file can never leave a stale fill behind. 4.4 is split:
+- **4.4a** pure functions: `core/daily.py` (hour-start grouping, hourly bounds, ≥4-hour daily mean) and `core/gapfill.py` (training's short-gap rule, then the table).
+- **4.4b** migration `0003` drops `observations.imputed` and the repository's imputed count; spec §4 and the gap check move to the window build. (v2's station-ID migration, D12, becomes `0004`.)
+- **4.4c** `data/ingest.py`: fetch, resolve units, daily means, observed AQI, idempotent upsert; integration tests with respx and testcontainers.
+
+**4.4a Done (2026-12-20, this commit):** `core/daily.py` and `core/gapfill.py`, 22 new tests. The short-gap expectations come from pandas 3.1.2 running training's exact call; a fuzz run of 2,000 random gappy series (scratchpad venv, not in the repo) matched pandas on every value. 504 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
 **Amended (audit 2026-12-19, D10):** readings go through R3 unit resolution, then hourly means by hour start in IST, per-hour bounds, and a daily mean only with ≥4 valid hours. Gaps follow `docs/specs/serving-fidelity.md` §6: the first 3 days of every missing run interpolated (or the last value held, for a run with no later valid day), then the R5 training fill table; nothing past the latest real day; forward fill is dropped. CO for nine slots is always the table value (§5). New tests: `test_hourly_grouping_uses_hour_start_ist`, `test_daily_mean_requires_four_valid_hours`, `test_bounds_drop_hours_before_mean`, `test_short_gap_fills_first_three_days_of_any_run`, `test_trailing_run_holds_last_value_three_days`, `test_window_never_extends_past_latest_real_day`, `test_co_uses_training_fill_except_wazirpur`.
 Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill gaps (setting `imputed=true`), and upsert. Running it again gives the same result.
 Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.
