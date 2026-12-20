@@ -73,3 +73,4 @@ Verified 15 Dec 2026:
 - 19 Dec 2026: R4 done: `docs/specs/serving-fidelity.md`. CO: training's fill for nine slots, observed at Wazirpur (user's choice). R5 redefined: training's own 2024 fill rows replace the archive rebuild; waits for the user's extract.
 - 20 Dec 2026: R5 done: training fill table from the user's extract, matching all 2,100 real parity-fixture inputs. 456 tests. Next: U, then 4.3.
 - 20 Dec 2026: PRs #1 and #2 merged into main; #3 retargeted. U done: v2 retrain requirements (anand_vihar ID and lodhi_road SO2 left to the user). Next: 4.3.
+- 20 Dec 2026: 4.3 done: training AQI, reproducing training's AQI on all 3,660 table days. 482 tests. Next: 4.4.

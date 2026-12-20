@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase U. PR #3 CI green through R5
+- **Branch:** `feat/phase-4-data-flow`, last subphase 4.3. PR #3 CI green through U
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 456 passing
+- **Tests:** 482 passing
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 4.3 (training AQI, R4 §8), then 4.4
+- **Next:** 4.4 (ingestion with serving-fidelity rules); one design question first: where gap filling runs
 
 ## Audit 2026-12-19 and remediation track
 
@@ -102,7 +102,7 @@ Tests: `test_forecast_item_names_true_source_station`, `test_forecast_lead_days_
 #### U: Upstream v2 spec (Track B)
 `docs/upstream/model-v2-requirements.md`, for the user to implement in the research repo: name-correct station IDs (Anand Vihar needs a training-era ID, because 235 has no 2019-24 files), units per `docs/data/archive_units.md` with CO kept in mg/m³, preprocessing identical to `serving-fidelity.md` with past-only climatology, split before imputation, metrics on non-imputed targets with persistence and climatology baselines, and raw per-feature p01/p99 and units added to `baseline_stats.json`. aerocast follow-up (D12): bump the manifest, migration `0003`, regenerate the climatology, `parity-real` green, shorten the known limitations. Numbers come from R1/R2, never invented.
 
-**Done (2026-12-20, this commit):** `docs/upstream/model-v2-requirements.md`: the v1 problems with evidence; the archive as the single source with the R3 unit rules and no window across the 2022-11 to 2025-01 gap; name-correct IDs per slot; train-split-only climatology and scaler, split before filling; usable windows (≤3 filled input days, observed targets); MAE/RMSE per lead day next to persistence and climatology baselines, with v2 replacing v1 only if it beats persistence; the release additions (`training_fill.json`, raw p01/p99 and units, split dates); aerocast's swap steps (D12). Left to the user: the anand_vihar ID (235 has no 2019-24 files) and lodhi_road SO2 (5634 reports none). Docs only; 456 tests unchanged.
+**Done (2026-12-20, 0fb82b3):** `docs/upstream/model-v2-requirements.md`: the v1 problems with evidence; the archive as the single source with the R3 unit rules and no window across the 2022-11 to 2025-01 gap; name-correct IDs per slot; train-split-only climatology and scaler, split before filling; usable windows (≤3 filled input days, observed targets); MAE/RMSE per lead day next to persistence and climatology baselines, with v2 replacing v1 only if it beats persistence; the release additions (`training_fill.json`, raw p01/p99 and units, split dates); aerocast's swap steps (D12). Left to the user: the anand_vihar ID (235 has no 2019-24 files) and lodhi_road SO2 (5634 reports none). Docs only; 456 tests unchanged.
 
 ## Context
 
@@ -250,6 +250,8 @@ Tests (written first):
 
 Verification: `pytest tests/unit/test_aqi.py -v` green. One known day, worked out by hand, appears in the test docstring.
 Done when: tests green and `validate` green
+
+**Done (2026-12-20, this commit):** `core/aqi.py` gains `BREAKPOINTS` (copied from `preprocess.py` l. 71-111, CO left out), `sub_index` and `training_aqi`: max sub-index over pm25, pm10, no2, so2 and o3, one pollutant enough, 500 above the top segment, capped at 500, `None` with no pollutant; negative or non-finite values raise. 26 new tests: hand-computed breakpoints, a worked day (AQI 234.0), CO excluded, and a real check that `training_aqi` on the committed training fill's pollutants reproduces its `aqi` column on all 3,660 station-days (abs 1e-5). 482 tests pass (1 skipped by design), `validate` green, image 336.6 MB; PR #3 CI green including the real-artifact parity job.
 
 ### Phase 4.4: Ingestion service
 **Amended (audit 2026-12-19, D10):** readings go through R3 unit resolution, then hourly means by hour start in IST, per-hour bounds, and a daily mean only with ≥4 valid hours. Gaps follow `docs/specs/serving-fidelity.md` §6: the first 3 days of every missing run interpolated (or the last value held, for a run with no later valid day), then the R5 training fill table; nothing past the latest real day; forward fill is dropped. CO for nine slots is always the table value (§5). New tests: `test_hourly_grouping_uses_hour_start_ist`, `test_daily_mean_requires_four_valid_hours`, `test_bounds_drop_hours_before_mean`, `test_short_gap_fills_first_three_days_of_any_run`, `test_trailing_run_holds_last_value_three_days`, `test_window_never_extends_past_latest_real_day`, `test_co_uses_training_fill_except_wazirpur`.
