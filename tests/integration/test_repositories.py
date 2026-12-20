@@ -162,28 +162,6 @@ def test_upsert_observations_is_idempotent_when_replayed(
     assert len(rows) == 2
 
 
-def test_upsert_observations_records_the_imputed_flag(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    day = date(2026, 9, 1)
-    repo.upsert_observations(
-        session,
-        [ObservationRecord(station_id=0, obs_date=day, pm25=10.0, imputed=True)],
-    )
-
-    rows = repo.list_observations_between(session, day, day)
-    assert rows[0].imputed is True
-
-
-def test_upsert_observations_defaults_imputed_to_false(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    day = date(2026, 9, 1)
-    repo.upsert_observations(session, [ObservationRecord(station_id=0, obs_date=day, pm25=1.0)])
-
-    assert repo.list_observations_between(session, day, day)[0].imputed is False
-
-
 def test_upsert_observations_for_an_unknown_station_violates_the_foreign_key(
     session: Session, stations: list[StationRecord]
 ) -> None:
@@ -249,38 +227,6 @@ def test_list_observations_between_is_ordered_by_station_then_date(
         (1, 1),
         (1, 2),
     ]
-
-
-def test_count_imputed_between_counts_only_imputed_rows(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    repo.upsert_observations(
-        session,
-        [
-            ObservationRecord(station_id=0, obs_date=date(2026, 9, 1), imputed=True),
-            ObservationRecord(station_id=0, obs_date=date(2026, 9, 2), imputed=True),
-            ObservationRecord(station_id=0, obs_date=date(2026, 9, 3), imputed=False),
-        ],
-    )
-
-    count = repo.count_imputed_between(session, date(2026, 9, 1), date(2026, 9, 3))
-
-    assert count == 2
-
-
-def test_count_imputed_between_can_filter_to_one_station(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    day = date(2026, 9, 1)
-    repo.upsert_observations(
-        session,
-        [
-            ObservationRecord(station_id=0, obs_date=day, imputed=True),
-            ObservationRecord(station_id=1, obs_date=day, imputed=True),
-        ],
-    )
-
-    assert repo.count_imputed_between(session, day, day, station_id=0) == 1
 
 
 def test_latest_observation_date_is_none_when_there_are_no_observations(

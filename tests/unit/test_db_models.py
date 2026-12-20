@@ -95,12 +95,9 @@ def test_observations_measurements_are_real_and_nullable() -> None:
         assert column.nullable is True, name
 
 
-def test_observations_imputed_defaults_to_false() -> None:
-    column = _table("observations").c.imputed
-
-    assert isinstance(column.type, Boolean)
-    assert column.nullable is False
-    assert column.server_default is not None
+def test_observations_has_no_imputed_column() -> None:
+    # Gap filling runs at window build (PLAN.md 4.4), so rows hold observed values only.
+    assert "imputed" not in _table("observations").c
 
 
 def test_observations_records_an_ingestion_timestamp_with_timezone() -> None:

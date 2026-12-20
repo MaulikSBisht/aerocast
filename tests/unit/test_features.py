@@ -17,7 +17,6 @@ from aerocast.core.features import (
     PLAUSIBLE_RANGES,
     assemble_window,
     check_gaps,
-    count_imputed_days_per_station,
     normalize_window,
     validate_raw_window,
     window_bounds,
@@ -38,9 +37,7 @@ def scaler() -> Scaler:
     return load_registry(FIXTURE_BUNDLE, version="dummy").scaler
 
 
-def _row(
-    station_id: int, obs_date: date, *, value: float = 10.0, imputed: bool = False
-) -> Observation:
+def _row(station_id: int, obs_date: date, *, value: float = 10.0) -> Observation:
     return Observation(
         station_id=station_id,
         obs_date=obs_date,
@@ -51,7 +48,6 @@ def _row(
         o3=value,
         co=value,
         aqi=value,
-        imputed=imputed,
     )
 
 
@@ -126,7 +122,6 @@ def test_assemble_window_orders_features_as_the_scaler_declares() -> None:
         o3=5.0,
         co=6.0,
         aqi=7.0,
-        imputed=False,
     )
     rows = [r for r in rows if not (r.station_id == 0 and r.obs_date == start)] + [distinct]
 
@@ -199,23 +194,6 @@ def test_assemble_window_raises_for_a_station_outside_the_model_range() -> None:
 # --------------------------------------------------------------------------
 # gap counting
 # --------------------------------------------------------------------------
-
-
-def test_count_imputed_days_per_station_counts_only_imputed_rows() -> None:
-    start, _ = window_bounds(WINDOW_END, window=WINDOW)
-    rows = _full_window()
-    for row in rows:
-        if row.station_id == 2 and (row.obs_date - start).days < 4:
-            row.imputed = True
-
-    counts = count_imputed_days_per_station(rows)
-
-    assert counts[2] == 4
-    assert counts.get(0, 0) == 0
-
-
-def test_count_imputed_days_of_an_empty_window_is_empty() -> None:
-    assert count_imputed_days_per_station([]) == {}
 
 
 def test_max_imputed_days_matches_the_specified_threshold() -> None:

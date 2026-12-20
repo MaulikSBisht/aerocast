@@ -25,7 +25,6 @@ from aerocast.data.repositories.health import check_connection, database_is_reac
 from aerocast.data.repositories.observations import (
     MEASUREMENT_FIELDS,
     ObservationRecord,
-    count_imputed_between,
     latest_observation_date,
     list_observations_between,
     upsert_observations,
@@ -44,7 +43,6 @@ __all__ = [
     "ObservationRecord",
     "StationRecord",
     "check_connection",
-    "count_imputed_between",
     "create_forecast_run",
     "database_is_reachable",
     "delete_forecast_run",

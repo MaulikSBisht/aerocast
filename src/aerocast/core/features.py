@@ -200,24 +200,6 @@ def validate_raw_window(
         )
 
 
-def count_imputed_days_per_station(rows: Sequence[Observation]) -> dict[int, int]:
-    """Count imputed days for each station present in the rows.
-
-    Args:
-        rows: Observations to inspect.
-
-    Returns:
-        A mapping of station id to imputed-day count. Stations with no imputed
-        days are present with a count of zero when they appear in the rows.
-    """
-    counts: dict[int, int] = {}
-    for row in rows:
-        counts.setdefault(row.station_id, 0)
-        if row.imputed:
-            counts[row.station_id] += 1
-    return counts
-
-
 def check_gaps(
     counts: Mapping[int, int], *, max_imputed_days: int = MAX_IMPUTED_DAYS, window: int
 ) -> None:

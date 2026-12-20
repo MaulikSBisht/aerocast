@@ -67,10 +67,10 @@ def test_station_record_rejects_coordinates_off_the_globe(
         )
 
 
-def test_observation_record_defaults_to_not_imputed() -> None:
-    record = ObservationRecord(station_id=0, obs_date=date(2026, 9, 1))
-
-    assert record.imputed is False
+def test_observation_record_rejects_an_imputed_flag() -> None:
+    # Observations are observed values only; filling happens at window build.
+    with pytest.raises(ValidationError):
+        ObservationRecord(station_id=0, obs_date=date(2026, 9, 1), imputed=True)  # type: ignore[call-arg]  # the field is gone on purpose
 
 
 def test_observation_record_leaves_absent_measurements_as_none() -> None:

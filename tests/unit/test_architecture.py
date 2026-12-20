@@ -36,7 +36,6 @@ EXPECTED_PUBLIC_NAMES = {
     "get_station",
     "upsert_observations",
     "list_observations_between",
-    "count_imputed_between",
     "latest_observation_date",
     "create_forecast_run",
     "insert_forecasts",

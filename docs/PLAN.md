@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase 4.4a. PR #3 CI green through U
+- **Branch:** `feat/phase-4-data-flow`, last subphase 4.4b. PR #3 CI green through U
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 504 passing
+- **Tests:** 500 passing
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 4.4b (migration 0003: drop `observations.imputed`), then 4.4c (ingest service)
+- **Next:** 4.4c (ingest service); its real check compares archive-built daily means with training's 2025-02-18 to 28 values (user runs `extract_training_observed.py`)
 
 ## Audit 2026-12-19 and remediation track
 
@@ -259,7 +259,9 @@ Done when: tests green and `validate` green
 - **4.4b** migration `0003` drops `observations.imputed` and the repository's imputed count; spec §4 and the gap check move to the window build. (v2's station-ID migration, D12, becomes `0004`.)
 - **4.4c** `data/ingest.py`: fetch, resolve units, daily means, observed AQI, idempotent upsert; integration tests with respx and testcontainers.
 
-**4.4a Done (2026-12-20, this commit):** `core/daily.py` and `core/gapfill.py`, 22 new tests. The short-gap expectations come from pandas 3.1.2 running training's exact call; a fuzz run of 2,000 random gappy series (scratchpad venv, not in the repo) matched pandas on every value. 504 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
+**4.4a Done (2026-12-20, b548729):** `core/daily.py` and `core/gapfill.py`, 22 new tests. The short-gap expectations come from pandas 3.1.2 running training's exact call; a fuzz run of 2,000 random gappy series (scratchpad venv, not in the repo) matched pandas on every value. 504 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
+
+**4.4b Done (2026-12-20, this commit):** migration `0003` (`b4e1d27c9a03`) drops `observations.imputed`; the downgrade restores it as `0001` made it. `ObservationRecord` loses the field and now forbids unknown fields; `count_imputed_between` and `count_imputed_days_per_station` are removed with their 6 tests (the behaviour no longer exists); `check_gaps` stays for window build. Spec §4 amended. 500 tests pass (1 skipped by design), `validate` green (the migration-vs-ORM diff test included), image 336.6 MB.
 **Amended (audit 2026-12-19, D10):** readings go through R3 unit resolution, then hourly means by hour start in IST, per-hour bounds, and a daily mean only with ≥4 valid hours. Gaps follow `docs/specs/serving-fidelity.md` §6: the first 3 days of every missing run interpolated (or the last value held, for a run with no later valid day), then the R5 training fill table; nothing past the latest real day; forward fill is dropped. CO for nine slots is always the table value (§5). New tests: `test_hourly_grouping_uses_hour_start_ist`, `test_daily_mean_requires_four_valid_hours`, `test_bounds_drop_hours_before_mean`, `test_short_gap_fills_first_three_days_of_any_run`, `test_trailing_run_holds_last_value_three_days`, `test_window_never_extends_past_latest_real_day`, `test_co_uses_training_fill_except_wazirpur`.
 Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill gaps (setting `imputed=true`), and upsert. Running it again gives the same result.
 Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.

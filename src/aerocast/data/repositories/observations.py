@@ -19,11 +19,11 @@ MEASUREMENT_FIELDS: tuple[str, ...] = ("pm25", "pm10", "no2", "so2", "o3", "co",
 class ObservationRecord(BaseModel):
     """One station's measurements for one day.
 
-    Every measurement is optional: OpenAQ returns partial days, and deciding
-    what gap is acceptable is the feature builder's job, not the repository's.
+    Every measurement is optional and observed: a missing value stays ``None``.
+    Gap filling happens when the forecast window is built (PLAN.md 4.4), never here.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     station_id: int = Field(ge=0)
     obs_date: date
@@ -35,8 +35,6 @@ class ObservationRecord(BaseModel):
     o3: float | None = Field(default=None, ge=0.0)
     co: float | None = Field(default=None, ge=0.0)
     aqi: float | None = Field(default=None, ge=0.0)
-
-    imputed: bool = False
 
 
 def upsert_observations(session: Session, records: Sequence[ObservationRecord]) -> int:
@@ -64,7 +62,6 @@ def upsert_observations(session: Session, records: Sequence[ObservationRecord]) 
         index_elements=[Observation.station_id, Observation.obs_date],
         set_={
             **{field: getattr(statement.excluded, field) for field in MEASUREMENT_FIELDS},
-            "imputed": statement.excluded.imputed,
             "ingested_at": func.now(),
         },
     )
@@ -96,37 +93,6 @@ def list_observations_between(
         statement = statement.where(Observation.station_id == station_id)
     statement = statement.order_by(Observation.station_id, Observation.obs_date)
     return list(session.scalars(statement).all())
-
-
-def count_imputed_between(
-    session: Session,
-    start: date,
-    end: date,
-    *,
-    station_id: int | None = None,
-) -> int:
-    """Count imputed observations in an inclusive date range.
-
-    The feature builder refuses to predict when more than 3 of 30 days are
-    imputed, so this is the gap check's input.
-
-    Args:
-        session: An open session.
-        start: First date to include.
-        end: Last date to include.
-        station_id: Restrict to one station when given.
-
-    Returns:
-        The number of imputed rows.
-    """
-    statement = (
-        select(func.count())
-        .select_from(Observation)
-        .where(Observation.obs_date.between(start, end), Observation.imputed.is_(True))
-    )
-    if station_id is not None:
-        statement = statement.where(Observation.station_id == station_id)
-    return session.execute(statement).scalar_one()
 
 
 def latest_observation_date(session: Session) -> date | None:

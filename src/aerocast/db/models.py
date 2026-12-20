@@ -22,7 +22,6 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     Uuid,
-    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -72,11 +71,6 @@ class Observation(Base):
     co: Mapped[float | None] = mapped_column(REAL, nullable=True)
     aqi: Mapped[float | None] = mapped_column(REAL, nullable=True)
 
-    # Set when a gap was forward-filled. The feature builder refuses to predict
-    # when more than 3 of 30 days in the window are imputed.
-    imputed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=false()
-    )
     ingested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

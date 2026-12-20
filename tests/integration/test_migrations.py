@@ -196,3 +196,27 @@ def test_migration_round_trip_head_base_still_clean(empty_database_url: str) -> 
     rows = _seeded_stations(empty_database_url)
 
     assert len(rows) == 10
+
+
+def _observation_columns(url: str) -> dict[str, dict[str, object]]:
+    engine = create_engine(url)
+    try:
+        return {c["name"]: c for c in inspect(engine).get_columns("observations")}
+    finally:
+        engine.dispose()
+
+
+def test_migration_0003_drops_observations_imputed(empty_database_url: str) -> None:
+    command.upgrade(alembic_config(empty_database_url), "head")
+
+    assert "imputed" not in _observation_columns(empty_database_url)
+
+
+def test_migration_0003_downgrade_restores_imputed_false(empty_database_url: str) -> None:
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    command.downgrade(config, "-1")
+
+    column = _observation_columns(empty_database_url)["imputed"]
+    assert column["nullable"] is False
+    assert "false" in str(column["default"]).lower()

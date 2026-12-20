@@ -124,11 +124,12 @@ stations(
 observations(
   station_id SMALLINT FK,
   obs_date DATE,
-  pm25, pm10, no2, so2, o3, co, aqi  -- REAL, nullable
-  imputed BOOLEAN DEFAULT false,
+  pm25, pm10, no2, so2, o3, co, aqi  -- REAL, nullable; observed values only
   ingested_at TIMESTAMPTZ,
   PRIMARY KEY (station_id, obs_date)
 )
+
+Amended 2026-12-20 (migration 0003): `observations` stores observed daily values only, with `aqi` computed from them; missing values stay null. Gap filling (serving-fidelity.md §6) runs when the forecast window is built, so a late file can't leave a stale fill behind, and the more-than-3-of-30 rule counts the days filled there.
 
 forecast_runs(
   id UUID PK,
