@@ -33,7 +33,7 @@ Evidence: `archive_units.md` (two sampled days per month, 2019-01 to 2026-12, fo
 | `gas_ugm3` | no2, so2, o3 | `µg/m³` | µg/m³ | as is | 0 to 1,000 |
 | `gas_ppb_mislabel` | no2, so2 | `ppb` | µg/m³ (mislabelled) | as is | 0 to 1,000 |
 | `co_ugm3` | co | `µg/m³` | µg/m³ | ÷ 1,000 → mg/m³ | 10 to 60,000 |
-| `co_ppb_mislabel` | co | `ppb` | mg/m³ (mislabelled) | as is | 0.01 to 60 |
+| `co_ppb_mislabel` | co | `ppb` | mg/m³ (mislabelled) | as is | 0 to 60 (zero kept, as training's bound did) |
 
 Anything else, a different label or a value outside its rule's band, is **unresolved**:
 the reading is dropped and counted, never guessed. The CO bands don't overlap, so a CO

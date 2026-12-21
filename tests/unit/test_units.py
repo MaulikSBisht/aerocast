@@ -71,10 +71,20 @@ def test_units_value_outside_every_band_is_unresolved(
 def test_units_band_edges_are_inclusive() -> None:
     assert resolve("co", 10.0, UGM3).rule_id == "co_ugm3"
     assert resolve("co", 60_000.0, UGM3).rule_id == "co_ugm3"
-    assert resolve("co", 0.01, "ppb").rule_id == "co_ppb_mislabel"
+    assert resolve("co", 0.0, "ppb").rule_id == "co_ppb_mislabel"
     assert resolve("co", 60.0, "ppb").rule_id == "co_ppb_mislabel"
     assert resolve("pm10", 2000.0, UGM3).rule_id == "pm_ugm3"
     assert resolve("so2", 0.0, "ppb").rule_id == "gas_ppb_mislabel"
+
+
+def test_units_co_ppb_zero_is_kept_as_training_did() -> None:
+    # Training's CO bound is 0-50 inclusive, so it kept zero readings. Checked on
+    # 2025-02-19 to 28 (PLAN.md 4.4c): dropping them moved daily CO up to 68%.
+    assert resolve("co", 0.0, "ppb") == Resolved(0.0, "co_ppb_mislabel")
+
+
+def test_units_co_ppb_negative_is_unresolved() -> None:
+    assert resolve("co", -1.22, "ppb") == Resolved(None, "unresolved")
 
 
 def test_units_mixed_labels_within_one_day_resolved_per_reading() -> None:

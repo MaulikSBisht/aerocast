@@ -76,3 +76,4 @@ Verified 15 Dec 2026:
 - 20 Dec 2026: 4.3 done: training AQI, reproducing training's AQI on all 3,660 table days. 482 tests. Next: 4.4.
 - 20 Dec 2026: gap fill moves to window build (user decision). 4.4a done: daily means and training's gap fill, fuzz-matched to pandas. 504 tests. Next: 4.4b.
 - 20 Dec 2026: 4.4b done: migration 0003 drops observations.imputed; observations hold observed values only. 500 tests. Next: 4.4c.
+- 21 Dec 2026: archive-built daily means match training's 2025-02 values within 0.1% (p90) after keeping zero CO readings, as training did; residual on bawana-slot NO2 recorded. 502 tests. Next: 4.4c.

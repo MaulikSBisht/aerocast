@@ -46,7 +46,8 @@ _RULES: dict[tuple[str, str], _Rule] = {
     ("no2", "ppb"): _Rule("gas_ppb_mislabel", 0.0, 1000.0, 1.0),
     ("so2", "ppb"): _Rule("gas_ppb_mislabel", 0.0, 1000.0, 1.0),
     ("co", _UGM3): _Rule("co_ugm3", 10.0, 60_000.0, 1000.0),
-    ("co", "ppb"): _Rule("co_ppb_mislabel", 0.01, 60.0, 1.0),
+    # Zero kept: training's CO bound is 0-50 inclusive (checked in PLAN.md 4.4c).
+    ("co", "ppb"): _Rule("co_ppb_mislabel", 0.0, 60.0, 1.0),
 }
 
 
