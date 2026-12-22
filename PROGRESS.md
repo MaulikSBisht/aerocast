@@ -78,3 +78,4 @@ Verified 15 Dec 2026:
 - 20 Dec 2026: 4.4b done: migration 0003 drops observations.imputed; observations hold observed values only. 500 tests. Next: 4.4c.
 - 21 Dec 2026: archive-built daily means match training's 2025-02 values within 0.1% (p90) after keeping zero CO readings, as training did; residual on bawana-slot NO2 recorded. 502 tests. Next: 4.4c.
 - 22 Dec 2026: 4.4c done: ingest service (archive files → observed daily rows, idempotent upsert). Real 3-day ingest: 27 rows, location 6924 dark since 15 Dec. 519 tests. Next: 4.5.
+- 22 Dec 2026: 4.5 done: POST /internal/ingest with bearer auth, lag/max-range settings. Real 40-day backfill through the route: 396 rows, psql counts match. make run fixed (--app-dir src). 548 tests. Next: 4.6, after the dark-station question.

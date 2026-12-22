@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import gzip
-import re
-from collections.abc import Callable, Iterator
-from datetime import date, datetime, timedelta
+from collections.abc import Iterator
+from datetime import date, timedelta
 
 import httpx
 import pytest
@@ -13,46 +11,14 @@ import respx
 from sqlalchemy.orm import Session
 
 from aerocast.api.errors import UpstreamError, ValidationFailedError
-from aerocast.core.daily import IST
 from aerocast.data.ingest import StationDay, ingest_range
 from aerocast.data.openaq import ArchiveClient
 from aerocast.data.repositories import MEASUREMENT_FIELDS, list_observations_between, list_stations
 
-BASE_URL = "https://archive.test"
+from .archive_helpers import BASE_URL, all_files, serve_archive
+
 FIRST = date(2026, 12, 1)
 SECOND = date(2026, 12, 2)
-HEADER = '"location_id","sensors_id","location","datetime","lat","lon","parameter","units","value"'
-KEY = re.compile(r"location-(?P<location>\d+)-(?P<day>\d{8})\.csv\.gz$")
-
-Files = dict[tuple[int, date], bytes]
-
-
-def _file(location_id: int, day: date, *, pm25: float = 100.0, co_ugm3: float = 1500.0) -> bytes:
-    """A day of hourly PM2.5 and CO readings, end-labelled as the archive labels them."""
-    midnight = datetime(day.year, day.month, day.day, tzinfo=IST)
-    rows = [HEADER]
-    for hour in range(24):
-        when = (midnight + timedelta(hours=hour + 1)).isoformat()
-        for parameter, units, value in (("pm25", "µg/m³", pm25), ("co", "µg/m³", co_ugm3)):
-            rows.append(
-                f'{location_id},1,"Station {location_id}","{when}","28.6","77.2",'
-                f'"{parameter}","{units}","{value}"'
-            )
-    return gzip.compress("\n".join([*rows, ""]).encode("utf-8"))
-
-
-def _serve(
-    files: Files, status_for_missing: int = 404
-) -> Callable[[httpx.Request], httpx.Response]:
-    def handler(request: httpx.Request) -> httpx.Response:
-        match = KEY.search(request.url.path)
-        assert match is not None, request.url
-        key = (int(match["location"]), datetime.strptime(match["day"], "%Y%m%d").date())
-        if key in files:
-            return httpx.Response(200, content=files[key])
-        return httpx.Response(status_for_missing)
-
-    return handler
 
 
 @pytest.fixture
@@ -73,12 +39,6 @@ def locations(session: Session) -> list[int]:
     return [station.openaq_location_id for station in list_stations(session)]
 
 
-def _all_files(locations: list[int], days: list[date], **values: float) -> Files:
-    return {
-        (location, day): _file(location, day, **values) for location in locations for day in days
-    }
-
-
 def _stored(session: Session) -> list[tuple[object, ...]]:
     return [
         (row.station_id, row.obs_date, *(getattr(row, field) for field in MEASUREMENT_FIELDS))
@@ -90,7 +50,7 @@ def test_ingest_range_upserts_one_row_per_station_day(
     session: Session, client: ArchiveClient, archive: respx.Router, locations: list[int]
 ) -> None:
     archive.route(path__regex=r"^/records/").mock(
-        side_effect=_serve(_all_files(locations, [FIRST, SECOND]))
+        side_effect=serve_archive(all_files(locations, [FIRST, SECOND]))
     )
 
     report = ingest_range(session, client, FIRST, SECOND, max_days=92)
@@ -109,7 +69,7 @@ def test_ingest_converts_units_before_storing(
     session: Session, client: ArchiveClient, archive: respx.Router, locations: list[int]
 ) -> None:
     archive.route(path__regex=r"^/records/").mock(
-        side_effect=_serve(_all_files(locations, [FIRST], co_ugm3=1800.0))
+        side_effect=serve_archive(all_files(locations, [FIRST], co_ugm3=1800.0))
     )
 
     ingest_range(session, client, FIRST, FIRST, max_days=92)
@@ -122,7 +82,7 @@ def test_ingest_rerun_is_idempotent(
     session: Session, client: ArchiveClient, archive: respx.Router, locations: list[int]
 ) -> None:
     archive.route(path__regex=r"^/records/").mock(
-        side_effect=_serve(_all_files(locations, [FIRST, SECOND]))
+        side_effect=serve_archive(all_files(locations, [FIRST, SECOND]))
     )
 
     first = ingest_range(session, client, FIRST, SECOND, max_days=92)
@@ -136,9 +96,9 @@ def test_ingest_rerun_is_idempotent(
 def test_ingest_missing_file_writes_no_row_and_is_reported(
     session: Session, client: ArchiveClient, archive: respx.Router, locations: list[int]
 ) -> None:
-    files = _all_files(locations, [FIRST, SECOND])
+    files = all_files(locations, [FIRST, SECOND])
     del files[(locations[4], SECOND)]
-    archive.route(path__regex=r"^/records/").mock(side_effect=_serve(files))
+    archive.route(path__regex=r"^/records/").mock(side_effect=serve_archive(files))
 
     report = ingest_range(session, client, FIRST, SECOND, max_days=92)
 
@@ -151,10 +111,10 @@ def test_ingest_late_file_replaces_earlier_row(
     session: Session, client: ArchiveClient, archive: respx.Router, locations: list[int]
 ) -> None:
     route = archive.route(path__regex=r"^/records/")
-    route.mock(side_effect=_serve(_all_files(locations, [FIRST], pm25=100.0)))
+    route.mock(side_effect=serve_archive(all_files(locations, [FIRST], pm25=100.0)))
     ingest_range(session, client, FIRST, FIRST, max_days=92)
 
-    route.mock(side_effect=_serve(_all_files(locations, [FIRST], pm25=200.0)))
+    route.mock(side_effect=serve_archive(all_files(locations, [FIRST], pm25=200.0)))
     ingest_range(session, client, FIRST, FIRST, max_days=92)
 
     rows = list_observations_between(session, FIRST, FIRST)
@@ -188,8 +148,10 @@ def test_ingest_upstream_failure_propagates_and_writes_nothing(
     session: Session, client: ArchiveClient, archive: respx.Router, locations: list[int]
 ) -> None:
     # Only the first three stations have files; the fourth is refused (403).
-    files = _all_files(locations[:3], [FIRST])
-    archive.route(path__regex=r"^/records/").mock(side_effect=_serve(files, status_for_missing=403))
+    files = all_files(locations[:3], [FIRST])
+    archive.route(path__regex=r"^/records/").mock(
+        side_effect=serve_archive(files, status_for_missing=403)
+    )
 
     with pytest.raises(UpstreamError):
         ingest_range(session, client, FIRST, FIRST, max_days=92)

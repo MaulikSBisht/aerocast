@@ -193,8 +193,8 @@ Observations come from the public OpenAQ archive, which needs no key. It holds o
 
 The archive is published late. Day D's file appears at about 00:00 IST on D+4, roughly 72 hours after the day ends. This was seen in the bucket's object timestamps on 2026-12-17. So when the daily cron runs on day T, the newest available day is T-4.
 
-- `/internal/ingest` with no range given re-ingests the 7 days ending `today_ist - INGEST_LAG_DAYS` (default 4). That way a file that turns up late is picked up on a later run, and real values replace any imputed row. An `end_date` of today or later is rejected with 422.
-- Ingest never imputes days after the latest day that has real data. Files missing inside the lag window stay absent.
+- `/internal/ingest` with no range given re-ingests the 7 days ending `today_ist - INGEST_LAG_DAYS` (default 4). That way a file that turns up late is picked up on a later run and replaces the earlier row. An `end_date` of today or later is rejected with 422, and so is a range wider than `INGEST_MAX_DAYS` (default 92).
+- Ingest stores observed values only; a day without a file gets no row. Gaps are filled when the forecast window is built (`docs/specs/serving-fidelity.md` §6), never past the latest day that has real data.
 - The forecast window ends on the latest ingested day, so it's anchored on the data. Its 7 target dates run from T-3 to T+3, and they're always returned explicitly. The effective lead time is about 3 to 4 days ahead. Nothing is imputed to close the gap.
 
 ### Transparency
@@ -250,7 +250,7 @@ DATABASE_URL, REDIS_URL, INTERNAL_TOKEN,
 MODEL_RELEASE_TAG, LOG_LEVEL, ENVIRONMENT
 ```
 
-Non-secret settings with defaults: `OPENAQ_ARCHIVE_URL` (the public bucket's HTTPS endpoint) and `INGEST_LAG_DAYS` (4). The archive needs no credentials.
+Non-secret settings with defaults: `OPENAQ_ARCHIVE_URL` (the public bucket's HTTPS endpoint), `INGEST_LAG_DAYS` (4) and `INGEST_MAX_DAYS` (92). The archive needs no credentials.
 
 Local dev uses `.env` (gitignored) plus `.env.example` (committed, no values). Production uses `fly secrets`. CI uses GitHub Actions secrets.
 
@@ -337,7 +337,7 @@ Estimated 3–4 weeks part-time.
 |---|---|
 | ONNX export fails on `nn.TransformerEncoder` with `norm_first` | Fall back to opset 18, or export encoder layers manually. Decide in Phase 0 before any aerocast work starts. |
 | Fly free tier OOM on model load | Model is ~3 MB; onnxruntime image target is under 400 MB. Measure in Phase 1 and drop to a quantized int8 export if needed. |
-| OpenAQ archive throttling (503 SlowDown), missing day files, ~72 h publication lag, and no location index | The client backs off and retries on 5xx/429. A 404 means no data. Ingest re-reads a 7-day lookback so late files land. Station IDs are researched by hand and approved by the user. The forecast is anchored on the latest ingested day (§5 Data freshness). Ingestion is idempotent and supports backfill by date range. Gaps are forward-filled and flagged with `imputed=true`, and the feature builder refuses to predict if more than 3 of the 30 days are imputed. |
+| OpenAQ archive throttling (503 SlowDown), missing day files, ~72 h publication lag, and no location index | The client backs off and retries on 5xx/429. A 404 means no data. Ingest re-reads a 7-day lookback so late files land. Station IDs are researched by hand and approved by the user. The forecast is anchored on the latest ingested day (§5 Data freshness). Ingestion is idempotent and supports backfill by date range. Gaps are filled at window build as training filled them (`serving-fidelity.md` §6), and the forecast job refuses to predict if more than 3 of the 30 days are imputed. |
 | Free-tier Postgres or Redis sleeps | `/ready` reports the dependency as down rather than the app crashing. Daily cron wakes them. |
 | Windows dev machine, Linux CI and prod | `.gitattributes` forces LF. `make.ps1` mirrors the Makefile. Docker Desktop required locally for tier 2 tests and the image build. All paths via `pathlib`. |
 

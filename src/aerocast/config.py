@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     # takes no credentials.
     openaq_archive_url: HttpUrl = HttpUrl("https://openaq-data-archive.s3.amazonaws.com")
 
+    # The archive publishes about 72 h late (spec §5 "Data freshness"); a
+    # default ingest ends this many days before today in IST.
+    ingest_lag_days: int = Field(default=4, ge=0)
+
+    # Widest date range one ingest request may cover, in days.
+    ingest_max_days: int = Field(default=92, ge=1)
+
     @field_validator("log_level", mode="before")
     @classmethod
     def _normalize_log_level(cls, value: object) -> object:

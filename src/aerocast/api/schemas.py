@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -117,3 +119,31 @@ class ReadyResponse(BaseModel):
 
     status: str = Field(description="'ready' or 'not_ready'.")
     checks: dict[str, bool]
+
+
+class IngestRequest(BaseModel):
+    """Body of ``POST /internal/ingest``; both dates are optional (spec §5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class StationDayResponse(BaseModel):
+    """A station-day the archive has no file for."""
+
+    station_id: int
+    day: date
+
+
+class IngestResponse(BaseModel):
+    """What one ingest wrote and what it could not find."""
+
+    start_date: date
+    end_date: date
+    rows_upserted: int
+    days_without_file: list[StationDayResponse]
+    unresolved_readings: dict[str, int] = Field(
+        description="Readings no unit rule accepted, by pollutant; they are left out."
+    )

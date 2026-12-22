@@ -52,7 +52,7 @@ parity-real: fetch-model  ## Tier 3 parity against the real downloaded artifact
 validate: lint type test docker-build image-size  ## The done gate: lint + type + test + docker build
 
 run:  ## Run the API locally with reload
-	$(PYTHON) -m uvicorn aerocast.main:create_app --factory --reload --host 127.0.0.1 --port 8000
+	$(PYTHON) -m uvicorn aerocast.main:create_app --factory --app-dir src --reload --host 127.0.0.1 --port 8000
 
 migrate:  ## Apply database migrations
 	$(PYTHON) -m alembic upgrade head

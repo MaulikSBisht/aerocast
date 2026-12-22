@@ -25,7 +25,15 @@ def _clear_settings_cache() -> None:
 @pytest.fixture
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     """Remove every aerocast variable so no developer .env leaks into a test."""
-    optional = ("LOG_LEVEL", "ENVIRONMENT", "MODEL_DIR", "OPENAQ_API_KEY", "OPENAQ_ARCHIVE_URL")
+    optional = (
+        "LOG_LEVEL",
+        "ENVIRONMENT",
+        "MODEL_DIR",
+        "OPENAQ_API_KEY",
+        "OPENAQ_ARCHIVE_URL",
+        "INGEST_LAG_DAYS",
+        "INGEST_MAX_DAYS",
+    )
     for key in (*REQUIRED_ENV, *optional):
         monkeypatch.delenv(key, raising=False)
     return monkeypatch
@@ -176,3 +184,36 @@ def test_settings_archive_url_defaults_to_public_bucket(clean_env: pytest.Monkey
     url = str(Settings(_env_file=None).openaq_archive_url)
 
     assert url.rstrip("/") == "https://openaq-data-archive.s3.amazonaws.com"
+
+
+def test_settings_ingest_defaults_are_four_and_ninety_two(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.ingest_lag_days == 4
+    assert settings.ingest_max_days == 92
+
+
+def test_settings_ingest_values_read_from_environment(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+    clean_env.setenv("INGEST_LAG_DAYS", "3")
+    clean_env.setenv("INGEST_MAX_DAYS", "40")
+
+    settings = Settings(_env_file=None)
+
+    assert (settings.ingest_lag_days, settings.ingest_max_days) == (3, 40)
+
+
+@pytest.mark.parametrize(("key", "value"), [("INGEST_MAX_DAYS", "0"), ("INGEST_LAG_DAYS", "-1")])
+def test_settings_rejects_out_of_range_ingest_values(
+    clean_env: pytest.MonkeyPatch, key: str, value: str
+) -> None:
+    for required, setting in REQUIRED_ENV.items():
+        clean_env.setenv(required, setting)
+    clean_env.setenv(key, value)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

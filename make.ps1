@@ -167,7 +167,7 @@ function Invoke-Target {
         }
         'run' {
             Invoke-Step 'uvicorn' @('-m', 'uvicorn', 'aerocast.main:create_app', '--factory',
-                                    '--reload', '--host', '127.0.0.1', '--port', '8000')
+                                    '--app-dir', 'src', '--reload', '--host', '127.0.0.1', '--port', '8000')
         }
         'migrate' {
             Invoke-Step 'alembic upgrade head' @('-m', 'alembic', 'upgrade', 'head')

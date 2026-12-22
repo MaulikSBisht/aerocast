@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase 4.4c. PR #3 CI green through the units fix
+- **Branch:** `feat/phase-4-data-flow`, last subphase 4.5. PR #3 CI green through the units fix
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 519 passing (1 skipped by design)
+- **Tests:** 548 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 4.5 (`POST /internal/ingest` with bearer auth); open question for 4.6: a station dark for more than 3 days (see the 4.6 note)
+- **Next:** 4.6 (forecast job + R6 input guard); open question first: a station dark for more than 3 days (see the 4.6 note)
 
 ## Audit 2026-12-19 and remediation track
 
@@ -292,7 +292,7 @@ Tests (written first; the old forward-fill tests are obsolete, filling is 4.4a's
 Verification: the integration tests run against testcontainers Postgres with respx serving archive files; a real 3-day ingest from the live archive into a throwaway Postgres.
 Done when: tests green and `validate` green
 
-**4.4c Done (2026-12-22, this commit):** `data/ingest.py`: `build_record` (resolve → `daily_means` → `training_aqi`, observed CO kept at every station, unresolved readings counted per pollutant) and `ingest_range` (range checks raise `ValidationFailedError` before any download; every file is fetched before one upsert, so a download failure writes nothing; a missing file writes no row and is listed in `days_without_file`; returns `IngestReport`, 4.5's response body). Deviation from the 4.4c plan: one upsert for the whole range instead of one per station, so a failure mid-range leaves the database untouched even before the caller rolls back. 17 new tests. Real check, 2026-12-16 to 18 from the live archive into a throwaway `postgres:16-alpine`: 27 rows, 0 unresolved readings, PM2.5 65-250 µg/m³, CO 0.9-5.0 mg/m³, AQI 118-401; slot 3 (location 6924) had no file on all three days, its last file being 2026-12-15 (see the 4.6 note). 519 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
+**4.4c Done (2026-12-22, 2d09158):** `data/ingest.py`: `build_record` (resolve → `daily_means` → `training_aqi`, observed CO kept at every station, unresolved readings counted per pollutant) and `ingest_range` (range checks raise `ValidationFailedError` before any download; every file is fetched before one upsert, so a download failure writes nothing; a missing file writes no row and is listed in `days_without_file`; returns `IngestReport`, 4.5's response body). Deviation from the 4.4c plan: one upsert for the whole range instead of one per station, so a failure mid-range leaves the database untouched even before the caller rolls back. 17 new tests. Real check, 2026-12-16 to 18 from the live archive into a throwaway `postgres:16-alpine`: 27 rows, 0 unresolved readings, PM2.5 65-250 µg/m³, CO 0.9-5.0 mg/m³, AQI 118-401; slot 3 (location 6924) had no file on all three days, its last file being 2026-12-15 (see the 4.6 note). 519 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
 
 ### Phase 4.5: `POST /internal/ingest` + bearer auth
 Goal: An authenticated route that ingests a date range, with a cap on how wide the range can be. The default is `[today_ist - lag - 6, today_ist - lag]` with `INGEST_LAG_DAYS=4` (non-secret setting, in `.env.example`). `end_date` of today or later returns 422. The response reports `days_without_file`.
@@ -309,6 +309,8 @@ Tests (written first):
 
 Verification: `make run`, then `curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8000/internal/ingest -d '{"start_date":…,"end_date":…}'` against the real archive backfills 40 days, and the row counts match in psql.
 Done when: tests green, the real backfill has run, and `validate` green
+
+**Done (2026-12-22, this commit):** `api/internal.py`: `require_internal_token` (one router-level `Depends`, `Bearer` scheme, `hmac.compare_digest`, 401 envelope, token never logged), pure `resolve_range` (no body → the 7 days ending `today_ist - INGEST_LAG_DAYS`; end only → 6 days before; start only → ends at the lag; end today or later → 422), and a plain-`def` `POST /internal/ingest` returning `IngestResponse`. `core/clock.py` `today_ist`, injected as a dependency so tests pin the date. `data/ingest.py` `ingest_days` owns the HTTP client and `session_scope`, so `api/` never touches SQLAlchemy. Settings `INGEST_LAG_DAYS` (4) and `INGEST_MAX_DAYS` (92) in `config.py` and `.env.example`; spec §5, §8 and the risks row no longer mention imputed rows. Shared test pieces: `api_client` in `tests/integration/conftest.py`, archive fakes in `tests/integration/archive_helpers.py` (moved out of `test_ingest.py`, no assertion changed). 29 new tests. Deviation: `make run` could not import `aerocast` (the package is never installed; only pytest and Alembic add `src` to the path), so the Makefile and `make.ps1` now pass uvicorn `--app-dir src`. Real backfill through the route (uvicorn on a throwaway `postgres:16-alpine`, throwaway token): no token → 401, `end_date` today → 422; 2026-11-09 to 12-18 → 200 in 182 s, `rows_upserted` 396, 0 unresolved readings, `days_without_file` slot 3 on 12-16/17/18 and slot 9 on 12-08; psql per-station counts (40 ×8, 37, 39) match exactly. 548 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
 
 ### Phase 4.6: Forecast job + `POST /internal/forecast`
 **Amended (audit 2026-12-19, D11):** R6's input guard runs before inference. A failure persists a failed run and returns 422 `input_out_of_range`.

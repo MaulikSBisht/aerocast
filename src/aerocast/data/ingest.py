@@ -15,15 +15,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from aerocast.api.errors import ValidationFailedError
+from aerocast.config import Settings
 from aerocast.core.aqi import training_aqi
 from aerocast.core.daily import ResolvedReading, daily_means
 from aerocast.core.units import resolve
 from aerocast.data.openaq import ArchiveClient, LocationDay
 from aerocast.data.repositories import ObservationRecord, list_stations, upsert_observations
+from aerocast.db.session import session_scope
 from aerocast.monitor.logging import get_logger
 
 _logger = get_logger(__name__)
@@ -165,3 +168,26 @@ def ingest_range(
         days_without_file=missing,
         unresolved_readings=dict(sorted(unresolved.items())),
     )
+
+
+def ingest_days(start: date, end: date, *, settings: Settings) -> IngestReport:
+    """Ingest a date range in its own transaction, for callers without a session.
+
+    Opens an HTTP client for the archive and a session scope that commits on
+    success and rolls back on any error, then runs :func:`ingest_range`.
+
+    Args:
+        start: First IST day to ingest.
+        end: Last IST day to ingest.
+        settings: Supplies the archive URL and the widest range accepted.
+
+    Returns:
+        The report of :func:`ingest_range`.
+
+    Raises:
+        ValidationFailedError: the range is reversed or too wide.
+        UpstreamError: the archive keeps failing or sends an unreadable file.
+    """
+    with httpx.Client() as http, session_scope() as session:
+        client = ArchiveClient(http, base_url=str(settings.openaq_archive_url))
+        return ingest_range(session, client, start, end, max_days=settings.ingest_max_days)
