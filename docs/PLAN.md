@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase 4.4b. PR #3 CI green through U
+- **Branch:** `feat/phase-4-data-flow`, last subphase 4.4c. PR #3 CI green through the units fix
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 502 passing
+- **Tests:** 519 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 4.4c (ingest service); the daily-mean fidelity check is already done (see 4.4)
+- **Next:** 4.5 (`POST /internal/ingest` with bearer auth); open question for 4.6: a station dark for more than 3 days (see the 4.6 note)
 
 ## Audit 2026-12-19 and remediation track
 
@@ -263,29 +263,36 @@ Done when: tests green and `validate` green
 
 **4.4b Done (2026-12-20, 2cbf264):** migration `0003` (`b4e1d27c9a03`) drops `observations.imputed`; the downgrade restores it as `0001` made it. `ObservationRecord` loses the field and now forbids unknown fields; `count_imputed_between` and `count_imputed_days_per_station` are removed with their 6 tests (the behaviour no longer exists); `check_gaps` stays for window build. Spec §4 amended. 500 tests pass (1 skipped by design), `validate` green (the migration-vs-ORM diff test included), image 336.6 MB.
 
-**Fidelity check before 4.4c (2026-12-21, this commit):** training's observed daily values for 2025-02-18 to 28 (the user extracted them from `features_matrix.csv`) against `resolve` → `daily_means` → `training_aqi` on the same archive days, 10 slots:
+**Fidelity check before 4.4c (2026-12-21, 4914d69):** training's observed daily values for 2025-02-18 to 28 (the user extracted them from `features_matrix.csv`) against `resolve` → `daily_means` → `training_aqi` on the same archive days, 10 slots:
 - 2025-02-18 has no archive file at any station; training's value for that day was itself a fill. Lodhi Road O3 is missing on 5 days in both.
 - First run: CO 91 of 99 days within 5%. Cause: R3's `co_ppb_mislabel` band started at 0.01, while training's 0-50 bound keeps zeros. **Fixed**: the band now starts at 0 (two new unit tests; `unit_rules.md` updated).
 - After the fix, every feature has a median difference of 0.02-0.05% and a p90 of 0.1%; pm25, pm10, so2, o3, co and AQI are within 5% on every compared day. The one residual: NO2 at the bawana slot (location 11603, the IITM-run Chandni Chowk station) differs 6-35% on 4 of 10 days, while every other station is within 0.1%. Probably the v3 API built that station's hourly NO2 differently; recorded, not guessed at.
 502 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
 **Amended (audit 2026-12-19, D10):** readings go through R3 unit resolution, then hourly means by hour start in IST, per-hour bounds, and a daily mean only with ≥4 valid hours. Gaps follow `docs/specs/serving-fidelity.md` §6: the first 3 days of every missing run interpolated (or the last value held, for a run with no later valid day), then the R5 training fill table; nothing past the latest real day; forward fill is dropped. CO for nine slots is always the table value (§5). New tests: `test_hourly_grouping_uses_hour_start_ist`, `test_daily_mean_requires_four_valid_hours`, `test_bounds_drop_hours_before_mean`, `test_short_gap_fills_first_three_days_of_any_run`, `test_trailing_run_holds_last_value_three_days`, `test_window_never_extends_past_latest_real_day`, `test_co_uses_training_fill_except_wazirpur`.
-Goal: For a date range, fetch the data, aggregate it, compute AQI, forward-fill gaps (setting `imputed=true`), and upsert. Running it again gives the same result.
-Archive change: days after the latest day with real data are never imputed (files missing inside the lag window stay absent). A 40-day backfill is about 400 small GETs, made in sequence.
-Negative values occur in the archive (seen for location 8118, probed 2026-12-17). Drop them before the daily mean (`test_ingest_drops_negative_readings_before_daily_mean`).
-Extra tests: `test_gapfill_never_imputes_trailing_days_past_latest_real_day`, `test_ingest_late_file_overwrites_imputed_row_with_real`.
-Depends on: 4.1, 4.2b, 4.3
-Files: `src/aerocast/data/ingest.py`, `tests/unit/test_ingest_gapfill.py`, `tests/integration/test_ingest.py`
-Tests (written first):
-- `test_gapfill_forward_fills_from_prior_db_value_and_flags_imputed`
-- `test_gapfill_without_prior_value_leaves_null`
-- `test_gapfill_never_marks_real_values_imputed`
+Goal (4.4c): For a date range, fetch every station's archive files, resolve units, build daily means, compute training's AQI from the observed means, and upsert observed values only. Running it again gives the same result. A 40-day backfill is about 400 small GETs, made in sequence.
+Negative values occur in the archive (seen for location 8118, probed 2026-12-17); no unit rule accepts them, so they are dropped before the daily mean.
+Depends on: 4.1, 4.2b, 4.3, 4.4a, 4.4b
+Files: `src/aerocast/data/ingest.py`, `tests/unit/test_ingest.py`, `tests/integration/test_ingest.py`
+Tests (written first; the old forward-fill tests are obsolete, filling is 4.4a's and runs at window build):
+- `test_build_record_converts_units_before_daily_mean`
+- `test_build_record_drops_negative_readings_before_daily_mean`
+- `test_build_record_counts_unresolved_readings_per_pollutant`
+- `test_build_record_aqi_excludes_co`
+- `test_build_record_under_four_hours_stores_null`
+- `test_build_record_keeps_observed_co_for_every_station`
 - `test_ingest_range_upserts_one_row_per_station_day`
 - `test_ingest_rerun_is_idempotent`
 - `test_ingest_converts_units_before_storing`
+- `test_ingest_missing_file_writes_no_row_and_is_reported`
+- `test_ingest_late_file_replaces_earlier_row`
 - `test_ingest_range_over_limit_raises_validation_error`
+- `test_ingest_start_after_end_raises_validation_error`
+- `test_ingest_upstream_failure_propagates_and_writes_nothing`
 
-Verification: the integration tests run against testcontainers Postgres with respx serving archive files.
+Verification: the integration tests run against testcontainers Postgres with respx serving archive files; a real 3-day ingest from the live archive into a throwaway Postgres.
 Done when: tests green and `validate` green
+
+**4.4c Done (2026-12-22, this commit):** `data/ingest.py`: `build_record` (resolve → `daily_means` → `training_aqi`, observed CO kept at every station, unresolved readings counted per pollutant) and `ingest_range` (range checks raise `ValidationFailedError` before any download; every file is fetched before one upsert, so a download failure writes nothing; a missing file writes no row and is listed in `days_without_file`; returns `IngestReport`, 4.5's response body). Deviation from the 4.4c plan: one upsert for the whole range instead of one per station, so a failure mid-range leaves the database untouched even before the caller rolls back. 17 new tests. Real check, 2026-12-16 to 18 from the live archive into a throwaway `postgres:16-alpine`: 27 rows, 0 unresolved readings, PM2.5 65-250 µg/m³, CO 0.9-5.0 mg/m³, AQI 118-401; slot 3 (location 6924) had no file on all three days, its last file being 2026-12-15 (see the 4.6 note). 519 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
 
 ### Phase 4.5: `POST /internal/ingest` + bearer auth
 Goal: An authenticated route that ingests a date range, with a cap on how wide the range can be. The default is `[today_ist - lag - 6, today_ist - lag]` with `INGEST_LAG_DAYS=4` (non-secret setting, in `.env.example`). `end_date` of today or later returns 422. The response reports `days_without_file`.
@@ -297,7 +304,7 @@ Tests (written first):
 - `test_ingest_default_range_ends_lag_days_before_today_ist`
 - `test_ingest_end_date_today_or_later_returns_422`
 - `test_ingest_start_after_end_returns_422`
-- `test_ingest_returns_counts_upserted_and_imputed`
+- `test_ingest_returns_counts_upserted_and_days_without_file` (amended 2026-12-22: observations hold no imputed rows; the body is 4.4c's `IngestReport`)
 - `test_ingest_upstream_failure_returns_502_envelope`
 
 Verification: `make run`, then `curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8000/internal/ingest -d '{"start_date":…,"end_date":…}'` against the real archive backfills 40 days, and the row counts match in psql.
@@ -305,6 +312,7 @@ Done when: tests green, the real backfill has run, and `validate` green
 
 ### Phase 4.6: Forecast job + `POST /internal/forecast`
 **Amended (audit 2026-12-19, D11):** R6's input guard runs before inference. A failure persists a failed run and returns 422 `input_out_of_range`.
+**Note (2026-12-22, from the 4.4c real check):** location 6924 (slot 3) published nothing after 2026-12-15 while the other nine reached 12-18. One station dark for more than 3 days trips the >3-of-30 refusal for the whole run, since the model needs all 10 slots. 4.6 must report which station caused an `insufficient_data` failure; whether to serve with that slot filled from the table is a design question for the user, not decided here.
 Goal: Build the latest 30-day window from the database, run inference, and save a `forecast_run` with 70 `forecasts` rows. When the data isn't good enough, record a failed run instead. The window is anchored on the latest ingested day (D6), and the docstring says so.
 Depends on: 4.5
 Files: `src/aerocast/core/forecast_job.py`, `src/aerocast/api/internal.py`, `src/aerocast/api/schemas.py`, `tests/integration/test_forecast_job.py`
