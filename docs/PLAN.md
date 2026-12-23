@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.5. PR #4 open
+- **Branch:** `feat/phase-5-cache-metrics`, **Phase 5 complete** (5.5 and the phase gate). PR #4 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
 - **Tests:** 689 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** the Phase 5 gate (real local run), then merge PR #4. (Paused by the user after 5.3 on 2026-12-23; resumed the same day.) Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** merge PR #4 (Phase 5), then Phase 6 (drift) on `feat/phase-6-drift`. (Paused by the user after 5.3 on 2026-12-23; resumed the same day.) Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -462,9 +462,11 @@ Tests (written first):
 Verification: a curl loop over the limit returns 429.
 Done when: tests green, all 4 acceptance tests green, and the phase gate passes
 
-**Done (2026-12-23, this commit):** settings `PREDICT_RATE_LIMIT_PER_MINUTE` (default 60, a config default, not a measured capacity) and `CLIENT_IP_HEADER` (unset by default; only when set is the header trusted, so a client cannot choose its own key), both in `.env.example`. `data/cache.py` `hit_rate_limit`: a fixed one-minute window, `INCR` plus `EXPIRE 60` in one pipeline on `ratelimit:predict:{ip}:{minute}`, failing open on any Redis error. `RateLimitedError` (429 `rate_limited`); `AerocastError` gains optional `headers`, which the single handler passes through (`Retry-After`). `api/dependencies.py` gains `unix_time_dependency` (overridable, so tests cannot straddle a minute), `client_ip` and the plain-`def` `enforce_predict_rate_limit`, attached to `/predict`. Test infrastructure: the per-test fakeredis moves to the root conftest as an autouse patch of `cache.get_client`, so no test reaches a real Redis (an unreachable one times out on Windows); `api_client` no longer patches it itself. 9 new tests, including `test_phase5_predict_rate_limit_returns_429_envelope`. Real check (`redis:7-alpine`, real model, limit 5): 7 posts → 200 ×5 then 429 ×2, `Retry-After: 32`, envelope `rate_limited` with the limit and wait; key `ratelimit:predict:127.0.0.1:<minute>`; with Redis stopped, `/predict` answered 200 after one 2 s timeout and logged `rate_limit_unavailable`.
+**Done (2026-12-23, 0bd26a4):** settings `PREDICT_RATE_LIMIT_PER_MINUTE` (default 60, a config default, not a measured capacity) and `CLIENT_IP_HEADER` (unset by default; only when set is the header trusted, so a client cannot choose its own key), both in `.env.example`. `data/cache.py` `hit_rate_limit`: a fixed one-minute window, `INCR` plus `EXPIRE 60` in one pipeline on `ratelimit:predict:{ip}:{minute}`, failing open on any Redis error. `RateLimitedError` (429 `rate_limited`); `AerocastError` gains optional `headers`, which the single handler passes through (`Retry-After`). `api/dependencies.py` gains `unix_time_dependency` (overridable, so tests cannot straddle a minute), `client_ip` and the plain-`def` `enforce_predict_rate_limit`, attached to `/predict`. Test infrastructure: the per-test fakeredis moves to the root conftest as an autouse patch of `cache.get_client`, so no test reaches a real Redis (an unreachable one times out on Windows); `api_client` no longer patches it itself. 9 new tests, including `test_phase5_predict_rate_limit_returns_429_envelope`. Real check (`redis:7-alpine`, real model, limit 5): 7 posts → 200 ×5 then 429 ×2, `Retry-After: 32`, envelope `rate_limited` with the limit and wait; key `ratelimit:predict:127.0.0.1:<minute>`; with Redis stopped, `/predict` answered 200 after one 2 s timeout and logged `rate_limit_unavailable`.
 
 **Phase 5 gate:** acceptance tests, suite and `validate` green, plus a real local run showing the cache hit ratio moving in `/metrics`. Then PROGRESS, push, PR.
+
+**Phase 5 gate passed (2026-12-23):** all 4 acceptance tests, the full suite and `validate` green (689 passed, 1 skipped by design, image 336.6 MB). One fresh end-to-end run with throwaway `postgres:16-alpine` and `redis:7-alpine`, the real model, a shell-generated token and `PREDICT_RATE_LIMIT_PER_MINUTE=5`: `/ready` 200 with model, database and cache true; live ingest 2026-11-16 to 12-18, 326 rows, 0 unresolved; forecast 201; 5× `/forecast` → `/metrics` `cache_events` miss 1, hit 4 (the spec gate); a second forecast changed the `run_id` and the next read was a miss (miss 2, hit 5); freshness gauges: forecast equal to psql's `generated_at` within 0.09 s, lead days 2, inference count 2; after a restart the ingest and forecast timestamps were reseeded exactly to the psql values and lead days stayed 2; 7× `/predict` → 200 ×5 then 429 ×2 with `Retry-After: 41`, and `http_requests_total` for `/predict` showed 200 ×5 and 429 ×2. All containers and servers stopped.
 
 ---
 

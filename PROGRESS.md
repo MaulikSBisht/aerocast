@@ -87,3 +87,4 @@ Verified 15 Dec 2026:
 - 23 Dec 2026: Phase 5 paused by the user after 5.3. Remaining: 5.4 (Redis forecast cache), 5.5 (/predict rate limit), Phase 5 gate. PR #4 open with 5.1-5.3.
 - 23 Dec 2026: resumed. 5.4 done: Redis read-through cache on GET /forecast keyed by run_id (6 h TTL), falls back to Postgres when Redis is down. Real stack: 5 reads gave hit 4, miss 1 in /metrics; a new run invalidated the cache; Redis stopped still served 200. 680 tests. Next: 5.5.
 - 23 Dec 2026: 5.5 done: per-IP fixed-window rate limit on /predict (429 rate_limited with Retry-After, fails open without Redis), CLIENT_IP_HEADER trusted only when set. Real: 5 allowed then 429. 689 tests. Next: Phase 5 gate.
+- 23 Dec 2026: Phase 5 gate passed on a real stack: cache hit 4 / miss 1 after 5 reads, new run invalidates, gauges match psql and survive a restart, /predict 429 past the limit. 689 tests. Next: merge PR #4, then Phase 6 (drift).
