@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-5-cache-metrics`, **Phase 5 complete** (5.5 and the phase gate). PR #4 open
-- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
-- **Tests:** 689 passing (1 skipped by design)
+- **Branch:** `feat/phase-6-drift`, last subphase 6.1
+- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`)
+- **Tests:** 698 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** merge PR #4 (Phase 5), then Phase 6 (drift) on `feat/phase-6-drift`. (Paused by the user after 5.3 on 2026-12-23; resumed the same day.) Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 6.2 (KS against the histogram CDF). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -474,6 +474,15 @@ Done when: tests green, all 4 acceptance tests green, and the phase gate passes
 
 **Spec gate:** a drift run is persisted (the dashboard view comes in Phase 7).
 
+**Refined 2026-12-24, before starting (against `964a508`), with two user decisions:**
+1. **User:** migration `0005` adds `z_30d`, `z_7d`, `n_observations`, `psi_observations` and `reason` to `drift_runs` and makes `psi`, `ks_stat`, `ks_pvalue` nullable, so every stored verdict explains itself. v2's migration (D12) moves to `0006`.
+2. **User:** CO drift compares observed CO at all 10 stations with the baseline, not only what v1 feeds the model (training-fill CO at 9 slots): the check is about the data, watches for unit errors, and stays meaningful under v2.
+3. Thresholds are read from the artifact's `drift_check` (z 3.0, PSI 0.25), not hard-coded. The PSI volume rule stays as planned: a 90-day window, counted only with at least 810 of 900 station-days observed. The artifact's `min_observations: 20000` counts overlapping 30-day windows (300 each), about 67 windows or about 96 distinct days, which is "roughly a season".
+4. The F7 7-day z-check uses the same 3.0 (nothing else is backed by the artifact). "Guard metrics feed `drift_breached`" is read as Phase 7's alert combining both series; drift verdicts come from drift statistics only.
+5. Windows end on the latest observed date, so the archive's lag never counts as empty days.
+6. The orchestrator is `data/drift_job.py` (it uses repositories); `monitor/drift.py` stays pure. Migration is a new 6.4; the orchestrator and route become 6.5.
+7. A feature with no observations still gets a row, with null statistics and reason `no observations`; an empty window is 422 `insufficient_data` with no rows.
+
 **Phase acceptance tests** (`tests/integration/test_phase6_acceptance.py`):
 - `test_phase6_in_distribution_observations_no_breach`: synthetic data sampled from the baseline histogram.
 - `test_phase6_shifted_feature_breaches_on_z`: one feature shifted by +0.5 in normalised units. Only that feature breaches.
@@ -493,6 +502,8 @@ Tests (written first):
 
 Verification: `pytest -v` green, with the hand calculations shown in the test docstrings.
 Done when: tests green and `validate` green
+
+**Done (2026-12-24, this commit):** `monitor/drift.py` `psi(values, *, bin_edges, frequencies, epsilon=PSI_EPSILON)`: values clipped into the edges and binned with the last bin closed, both shares floored at `1e-4`, `ValueError` for an empty sample or a malformed histogram (edge count, non-increasing edges, negative share). 9 tests in `tests/unit/test_drift_psi.py`, hand calculations in the docstrings (the three-bin case is 0.549775). Real check: a sample rebuilt from each of the real baseline's 7 histograms (465,000 values, at bin centres) scores PSI 0.0 against itself, as the artifact's note says the train split does.
 
 ### Phase 6.2: KS against the histogram CDF + Kolmogorov p-value
 Goal: A one-sample KS statistic against the piecewise-linear CDF rebuilt from the histogram (decision D4), plus the asymptotic p-value.
