@@ -147,7 +147,14 @@ class DriftRun(Base):
     )
     model_version: Mapped[str] = mapped_column(Text, nullable=False)
     feature: Mapped[str] = mapped_column(Text, nullable=False)
-    psi: Mapped[float] = mapped_column(REAL, nullable=False)
-    ks_stat: Mapped[float] = mapped_column(REAL, nullable=False)
-    ks_pvalue: Mapped[float] = mapped_column(REAL, nullable=False)
+    # Null when the feature had no observations in the window (migration 0005).
+    psi: Mapped[float | None] = mapped_column(REAL, nullable=True)
+    ks_stat: Mapped[float | None] = mapped_column(REAL, nullable=True)
+    ks_pvalue: Mapped[float | None] = mapped_column(REAL, nullable=True)
     breached: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # Why the verdict is what it is (D3 with the F7 short window).
+    z_30d: Mapped[float | None] = mapped_column(REAL, nullable=True)
+    z_7d: Mapped[float | None] = mapped_column(REAL, nullable=True)
+    n_observations: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    psi_observations: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)

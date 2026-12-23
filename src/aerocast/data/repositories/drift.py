@@ -20,12 +20,19 @@ class DriftRecord(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     feature: str = Field(min_length=1)
-    psi: float = Field(
-        ge=0.0, description="Population stability index, a sum of non-negative terms."
+    psi: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Population stability index, a sum of non-negative terms.",
     )
-    ks_stat: float = Field(ge=0.0, le=1.0)
-    ks_pvalue: float = Field(ge=0.0, le=1.0)
+    ks_stat: float | None = Field(default=None, ge=0.0, le=1.0)
+    ks_pvalue: float | None = Field(default=None, ge=0.0, le=1.0)
     breached: bool
+    z_30d: float | None = Field(default=None, ge=0.0)
+    z_7d: float | None = Field(default=None, ge=0.0)
+    n_observations: int | None = Field(default=None, ge=0)
+    psi_observations: int | None = Field(default=None, ge=0)
+    reason: str = Field(min_length=1, description="Why the verdict is what it is.")
 
 
 def insert_drift_results(

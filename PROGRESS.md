@@ -91,3 +91,4 @@ Verified 15 Dec 2026:
 - 24 Dec 2026: PR #4 merged (Phase 5). Phase 6 planned with two user decisions (migration 0005 stores z-scores and reasons; CO drift on observed CO at all stations). 6.1 done: PSI, 9 tests; the real baseline scores 0.0 against itself. 698 tests. Next: 6.2.
 - 24 Dec 2026: 6.2 done: one-sample KS against the histogram CDF and the Kolmogorov p-value (numpy, no scipy). Samples from the real baseline give null-like p-values. 708 tests. Next: 6.3.
 - 24 Dec 2026: 6.3 done: drift baseline loaded from the artifact (thresholds included), D3 decision with the F7 7-day z and a reason per verdict. Split scaler.py and drift_decision.py out to keep files small. Fixed the dummy fixture manifest hashing CRLF bytes. parity-real green. 730 tests. Next: 6.4.
+- 24 Dec 2026: 6.4 done: migration 0005 adds z-scores, counts and reason to drift_runs, statistics nullable; downgrade refuses rows with null statistics. v2's migration is now 0006. 737 tests. Next: 6.5.

@@ -269,3 +269,55 @@ def test_forecast_runs_failed_requires_failure_code(
             )
     finally:
         engine.dispose()
+
+
+# --------------------------------------------------------------------------
+# 0005: drift run explanations (PLAN.md 6.4)
+# --------------------------------------------------------------------------
+
+DRIFT_EXPLANATION = ("z_30d", "z_7d", "n_observations", "psi_observations", "reason")
+DRIFT_STATISTICS = ("psi", "ks_stat", "ks_pvalue")
+
+
+def _drift_run_columns(url: str) -> dict[str, dict[str, object]]:
+    engine = create_engine(url)
+    try:
+        return {c["name"]: c for c in inspect(engine).get_columns("drift_runs")}
+    finally:
+        engine.dispose()
+
+
+def test_migration_0005_adds_drift_explanation_columns(empty_database_url: str) -> None:
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+
+    columns = _drift_run_columns(empty_database_url)
+    assert set(DRIFT_EXPLANATION) <= set(columns)
+    assert all(columns[name]["nullable"] for name in DRIFT_EXPLANATION + DRIFT_STATISTICS)
+
+    command.downgrade(config, "c8f2a61d0e47")
+    columns = _drift_run_columns(empty_database_url)
+    assert not set(DRIFT_EXPLANATION) & set(columns)
+    assert not any(columns[name]["nullable"] for name in DRIFT_STATISTICS)
+
+
+def test_migration_0005_downgrade_refuses_rows_with_null_statistics(
+    empty_database_url: str,
+) -> None:
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    engine = create_engine(empty_database_url)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO drift_runs (id, model_version, feature, breached, reason) "
+                    "VALUES (gen_random_uuid(), 'v', 'so2', false, "
+                    "'no observations in the 30-day window')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    with pytest.raises(RuntimeError, match="null drift statistics"):
+        command.downgrade(config, "c8f2a61d0e47")

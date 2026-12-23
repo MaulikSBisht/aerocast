@@ -154,9 +154,13 @@ forecasts(
 
 drift_runs(
   id UUID PK, run_at TIMESTAMPTZ, model_version TEXT,
-  feature TEXT, psi REAL, ks_stat REAL, ks_pvalue REAL, breached BOOLEAN
+  feature TEXT, psi REAL NULL, ks_stat REAL NULL, ks_pvalue REAL NULL, breached BOOLEAN,
+  z_30d REAL NULL, z_7d REAL NULL, n_observations INT NULL, psi_observations INT NULL,
+  reason TEXT NULL
 )
 ```
+
+`drift_runs` gained the z-scores, observation counts and `reason` in migration `0005`, so each stored verdict says why it breached; a feature with no observations in the window keeps a row with null statistics. `reason` is null only on rows written before `0005`.
 
 Migrations via Alembic. No hand-edited schema, ever. Index `observations(obs_date)` and `forecasts(target_date)`.
 

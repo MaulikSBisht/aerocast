@@ -454,12 +454,65 @@ def test_insert_drift_results_writes_one_row_per_feature(session: Session) -> No
         session,
         model_version="1.0.0",
         records=[
-            DriftRecord(feature="pm25", psi=0.1, ks_stat=0.05, ks_pvalue=0.4, breached=False),
-            DriftRecord(feature="no2", psi=0.3, ks_stat=0.2, ks_pvalue=0.001, breached=True),
+            DriftRecord(
+                feature="pm25",
+                psi=0.1,
+                ks_stat=0.05,
+                ks_pvalue=0.4,
+                breached=False,
+                reason="fixture",
+            ),
+            DriftRecord(
+                feature="no2",
+                psi=0.3,
+                ks_stat=0.2,
+                ks_pvalue=0.001,
+                breached=True,
+                reason="fixture",
+            ),
         ],
     )
 
     assert written == 2
+
+
+def test_insert_drift_results_stores_reason_and_z_scores(session: Session) -> None:
+    record = DriftRecord(
+        feature="co",
+        psi=4.1,
+        ks_stat=0.6,
+        ks_pvalue=0.0,
+        breached=True,
+        z_30d=3.4,
+        z_7d=5.2,
+        n_observations=290,
+        psi_observations=870,
+        reason="breach: z_30d 3.40 > 3; z_7d 5.20 > 3; psi 4.100 > 0.25 over 870 observations",
+    )
+
+    repo.insert_drift_results(session, model_version="1.0.0", records=[record])
+
+    (row,) = repo.latest_drift_results(session)
+    assert (row.z_30d, row.z_7d, row.n_observations, row.psi_observations) == pytest.approx(
+        (3.4, 5.2, 290, 870)
+    )
+    assert row.reason == record.reason
+
+
+def test_insert_drift_results_allows_null_stats_for_empty_feature(session: Session) -> None:
+    record = DriftRecord(
+        feature="so2",
+        breached=False,
+        n_observations=0,
+        psi_observations=0,
+        reason="no observations in the 30-day window",
+    )
+
+    repo.insert_drift_results(session, model_version="1.0.0", records=[record])
+
+    (row,) = repo.latest_drift_results(session)
+    assert (row.psi, row.ks_stat, row.ks_pvalue, row.z_30d, row.z_7d) == (None,) * 5
+    assert row.reason == "no observations in the 30-day window"
 
 
 def test_insert_drift_results_with_no_records_writes_nothing(session: Session) -> None:
@@ -472,15 +525,33 @@ def test_latest_drift_results_returns_only_the_most_recent_run(session: Session)
     repo.insert_drift_results(
         session,
         model_version="1.0.0",
-        records=[DriftRecord(feature="pm25", psi=0.1, ks_stat=0.0, ks_pvalue=0.5, breached=False)],
+        records=[
+            DriftRecord(
+                feature="pm25",
+                psi=0.1,
+                ks_stat=0.0,
+                ks_pvalue=0.5,
+                breached=False,
+                reason="fixture",
+            )
+        ],
         run_at=older,
     )
     repo.insert_drift_results(
         session,
         model_version="1.0.0",
         records=[
-            DriftRecord(feature="pm25", psi=0.9, ks_stat=0.4, ks_pvalue=0.001, breached=True),
-            DriftRecord(feature="no2", psi=0.2, ks_stat=0.1, ks_pvalue=0.2, breached=False),
+            DriftRecord(
+                feature="pm25",
+                psi=0.9,
+                ks_stat=0.4,
+                ks_pvalue=0.001,
+                breached=True,
+                reason="fixture",
+            ),
+            DriftRecord(
+                feature="no2", psi=0.2, ks_stat=0.1, ks_pvalue=0.2, breached=False, reason="fixture"
+            ),
         ],
         run_at=newer,
     )
