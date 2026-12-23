@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -13,14 +14,17 @@ from aerocast.api.internal import router as internal_router
 from aerocast.api.middleware import RequestContextMiddleware, register_exception_handlers
 from aerocast.api.routes import router as public_router
 from aerocast.config import Settings, get_settings
+from aerocast.core.registry import get_registry, model_is_loaded
+from aerocast.data.freshness import seed_freshness_gauges
 from aerocast.monitor.logging import configure_logging, get_logger
+from aerocast.monitor.metrics import set_model_info
 
 _logger = get_logger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Log startup and shutdown around the serving window.
+    """Publish model info, seed the freshness gauges, and log startup and shutdown.
 
     Args:
         app: The application being started.
@@ -29,6 +33,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         Control for the lifetime of the server.
     """
     settings: Settings = get_settings()
+    _publish_model_info()
+    # Bounded by the database connect timeout; a down database is logged, not fatal.
+    await asyncio.to_thread(seed_freshness_gauges)
     _logger.info(
         "service_started",
         service=settings.service_name,
@@ -37,6 +44,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     yield
     _logger.info("service_stopped", service=settings.service_name)
+
+
+def _publish_model_info() -> None:
+    """Set ``aerocast_model_info`` from the bundle, if it loads.
+
+    A bundle that fails to load is not fatal here: ``/ready`` reports it and
+    ``/predict`` answers 503, so the process stays up to say so.
+    """
+    if model_is_loaded():
+        metadata = get_registry().metadata
+        set_model_info(metadata.version, metadata.checksum)
 
 
 def create_app() -> FastAPI:

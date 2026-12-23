@@ -206,7 +206,7 @@ Every `/forecast` item names its true source: `station: {id, slot, source_name, 
 
 ### Caching
 
-`GET /forecast` caches on key `forecast:{latest_run_id}:{station|all}` with a 6-hour TTL. Cache is invalidated by the daily forecast job writing a new `run_id`, so stale reads are structurally impossible rather than TTL-dependent.
+`GET /forecast` caches on key `forecast:{latest_run_id}:{station|all}:{date|all}` with a 6-hour TTL. It caches the stored read, not the response, so `lead_days` is computed per request. Cache is invalidated by the daily forecast job writing a new `run_id`, so stale reads are structurally impossible rather than TTL-dependent.
 
 ---
 
@@ -238,6 +238,8 @@ The baseline is computed once from the training split and versioned with the mod
 - `aerocast_model_info{version,checksum}` — gauge fixed at 1
 - `aerocast_drift_psi{feature}`
 
+Added by the 2026-12-19 audit: `aerocast_drift_breached{feature}`, `aerocast_drift_z{feature}`, `aerocast_unit_unresolved_total{pollutant}`, `aerocast_input_guard_failures_total{reason}` and `aerocast_forecast_lead_days` (the latest run's furthest target date minus today, computed on each scrape). No `*_created` series are exported.
+
 **Logging:** structlog, JSON to stdout, every line carrying `request_id`, `path`, `status`, `duration_ms`. No print statements anywhere.
 
 **Dashboard:** one Grafana board with request rate, p50/p95/p99 latency, error rate, cache hit ratio, inference latency, hours since last successful ingest, and drift PSI per feature.
@@ -253,7 +255,7 @@ DATABASE_URL, REDIS_URL, INTERNAL_TOKEN,
 MODEL_RELEASE_TAG, LOG_LEVEL, ENVIRONMENT
 ```
 
-Non-secret settings with defaults: `OPENAQ_ARCHIVE_URL` (the public bucket's HTTPS endpoint), `INGEST_LAG_DAYS` (4) and `INGEST_MAX_DAYS` (92). The archive needs no credentials.
+Non-secret settings with defaults: `OPENAQ_ARCHIVE_URL` (the public bucket's HTTPS endpoint), `INGEST_LAG_DAYS` (4), `INGEST_MAX_DAYS` (92), `PREDICT_RATE_LIMIT_PER_MINUTE` (60 per client IP, fixed one-minute window, failing open without Redis) and `CLIENT_IP_HEADER` (unset; `Fly-Client-IP` in production, trusted only when set). The archive needs no credentials.
 
 Local dev uses `.env` (gitignored) plus `.env.example` (committed, no values). Production uses `fly secrets`. CI uses GitHub Actions secrets.
 

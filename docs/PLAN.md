@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, **Phase 4 complete** (4.7 and the phase gate). PR #3 CI green through 4.5
-- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 625 passing (1 skipped by design)
+- **Branch:** `feat/phase-5-cache-metrics`, **Phase 5 complete** (5.5 and the phase gate). PR #4 open
+- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
+- **Tests:** 689 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** merge PR #3 (Phase 4), then Phase 5 (cache and metrics) on `feat/phase-5-cache-metrics`. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** merge PR #4 (Phase 5), then Phase 6 (drift) on `feat/phase-6-drift`. (Paused by the user after 5.3 on 2026-12-23; resumed the same day.) Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -370,6 +370,16 @@ Done when: tests green, all four Phase 4 acceptance tests green, and the phase g
 
 **Spec gate:** cache hit ratio visible in `/metrics`.
 
+**Refined 2026-12-23, before starting (against `5ce9d10`):**
+1. Each acceptance test arrives with the subphase that makes it pass, written before that subphase's code, so no commit carries a failing test.
+2. 5.3's job file is `data/forecast_job.py` (it moved there in 4.6).
+3. The inference histogram is observed inside `run_inference`, which `/predict` and the forecast job share.
+4. Cache key `forecast:{run_id}:{station|all}:{date|all}`; the spec's key gains the date filter.
+5. The cache stores the read (`LatestForecast`), not the response, so `lead_days` is computed per request and stays right across IST midnight.
+6. `aerocast_input_guard_failures_total{reason}` is labelled with the run's failure code (`insufficient_data`, `input_out_of_range`).
+7. `aerocast_forecast_lead_days` is the latest successful run's furthest lead day, `(data_through + 7) - today_ist`, computed on each scrape, so it falls when runs stop; NaN before any run.
+8. 5.3 adds `data/freshness.py` (startup seed) and a `latest_ingested_at` repository reader; 5.5's dependency lives in `api/dependencies.py`.
+
 **Phase acceptance tests** (`tests/integration/test_phase5_acceptance.py`, using fakeredis):
 - `test_phase5_repeated_forecast_reads_move_hit_counter_in_metrics`: 5 reads, `/metrics` shows hit=4 and miss=1.
 - `test_phase5_new_run_structurally_invalidates_cache`: a new run means the next read is a miss and returns the new `run_id`.
@@ -389,6 +399,8 @@ Tests (written first):
 Verification: `curl localhost:8000/metrics` lists every name.
 Done when: tests green and `validate` green
 
+**Done (2026-12-23, 913a214):** `monitor/metrics.py` defines all 13 series on the default registry (spec §7's eight, the three drift gauges, `unit_unresolved_total`, `input_guard_failures_total`, `forecast_lead_days`), with `set_model_info` (keeps one series), `set_latest_data_through`, `forecast_lead_days` (scrape-time) and `render`. `GET /metrics` in `routes.py`; the lifespan sets `aerocast_model_info` when the bundle loads. Deviation: `disable_created_metrics()`, so no `*_created` series count against the Grafana Cloud free tier's series limit (`type: ignore[no-untyped-call]`, the library leaves it unannotated). 20 new tests, including `test_phase5_metrics_exposes_every_spec_section7_name`. Real check: uvicorn with the real model, `curl /metrics` → 200 `text/plain; version=1.0.0`, 13 `# HELP aerocast_*` lines, `aerocast_model_info{checksum="bc6f20f4…",version="1.0.0"} 1.0` matching `/model-info`, `aerocast_forecast_lead_days NaN` (no run yet).
+
 ### Phase 5.2: HTTP request metrics in middleware
 Goal: Request count and latency per route template, with label cardinality kept bounded.
 Depends on: 5.1
@@ -401,6 +413,8 @@ Tests (written first):
 
 Verification: curl a few routes, then grep `/metrics`.
 Done when: tests green and `validate` green
+
+**Done (2026-12-23, 7cd4890):** `RequestContextMiddleware` records `aerocast_http_requests_total` and `aerocast_http_request_duration_seconds` in its `finally`, so handler errors and unhandled 500s count too, through `metrics.record_http_request`. The `path` label is the matched route's template (`scope["route"].path_format`) or `unmatched`, never the raw path. 5 tests in `tests/integration/test_http_metrics.py` (a test-only `/test-items/{item_id}` route proves template labelling; one extra test covers the 500 case). These tests exposed a Phase 3 bug: `/predict` with fewer than 7 features per station answered 500 (`IndexError` in `validate_raw_window`, which ran before the shape check). Fixed separately in `11ee62e` (`fix(predict)`): `validate_raw_window` now checks rank and feature count first, 422 `validation_failed` naming the expected count and the shape received (5 tests); `core/features.py` is now 309 lines, under the 350 cap. Real check: uvicorn with the real model; 3× `/health`, `/model-info`, `/nope/42`, and a bad-shape `/predict` (422), then `/metrics` showed `/health` 200 ×4 (3 plus the startup poll), `/model-info` 200 ×1, `unmatched` 404 ×1, `/predict` 422 ×1, with matching duration counts.
 
 ### Phase 5.3: Inference and job freshness metrics
 Goal: An inference histogram, plus last-success timestamps that are set when a job succeeds and reloaded from the database at startup, so a restart doesn't make the "hours since ingest" panel jump to a false value.
@@ -416,6 +430,8 @@ Tests (written first):
 Verification: run ingest and forecast locally, then check that the gauge values in `/metrics` match the database timestamps.
 Done when: tests green and `validate` green
 
+**Done (2026-12-23, e793a06):** `run_inference` observes `aerocast_inference_duration_seconds` (covers `/predict` and the job). After their transactions commit, `ingest_days` calls `metrics.record_ingest_success` (timestamp, plus `unit_unresolved_total` by pollutant) and `forecast_now` calls `record_forecast_success` (timestamp and the lead-days window end) or, for a failed run, `record_forecast_refused(code)`, leaving the success timestamp alone. `data/freshness.py` `seed_freshness_gauges` reads the newest `observations.ingested_at` (new repository reader `latest_ingested_at`, added to the architecture test's names) and the latest ok run; the lifespan awaits it in a worker thread, and a database error is logged and startup continues. Deviation: the job-metric tests live in a new `tests/integration/test_job_metrics.py` rather than spread over the existing files. 10 new tests. Real check (throwaway `postgres:16-alpine`, real model, live archive): on an empty DB the gauges read 0 and lead days NaN; after ingest 2026-11-16 to 12-18 (200) and a forecast (201), the forecast gauge matched psql's `generated_at` to 0.07 s, lead days 2 ((12-18 + 7) − 12-23), inference count 1; after a restart both timestamps were reseeded exactly to the psql values. The ingest gauge reseeds about 120 s earlier than the in-process value, because `ingested_at` is the transaction's start (`now()`) and the backfill transaction lasts the fetch; documented in `seed_freshness_gauges`.
+
 ### Phase 5.4: Redis forecast cache
 Goal: `GET /forecast` is cached under keys that include the latest `run_id`, with a 6-hour TTL. If Redis fails, the read is served from the database.
 Depends on: 5.1, 4.7
@@ -429,6 +445,8 @@ Tests (written first):
 
 Verification: start the local stack, `curl /forecast` five times, then `curl /metrics | grep cache_events` shows hit=4 and miss=1.
 Done when: tests green and `validate` green
+
+**Done (2026-12-23, e655f87):** `data/cache.py` gains `CACHE_TTL_SECONDS` (6 h), `forecast_cache_key` (`forecast:{run_id}:{station|all}:{date|all}`) and `read_through(key, load)`, which counts one hit or miss per call. `read_latest_forecast` validates the station and finds the latest `run_id` in Postgres, then caches the read (`LatestForecast`, through a pydantic `TypeAdapter`), so `lead_days` is still computed per request; hit and miss take the same JSON round trip. `/forecast/history` is not cached. Deviation: one `read_through` replaces the planned `cache_get`/`cache_set` pair, because on Windows an unreachable Redis *times out* (2 s per address) rather than refusing; after a failed lookup the write is skipped, so a dead cache costs one timeout per read, not two. For the same reason the `api_client` test fixture now puts a per-test fakeredis (new `fake_redis` fixture) behind `cache.get_client`; Postgres stays real. New `tests/integration/run_helpers.py` (`seed_ok_run`). 15 new tests, including the two cache acceptance tests. Real check (throwaway `postgres:16-alpine` and `redis:7-alpine`, real model, live ingest 2026-11-16 to 12-18, forecast 201): 5× `/forecast` → `/metrics` miss 1, hit 4; Redis held `forecast:<run_id>:all:all` with TTL 21599 s; hits about 12 ms against 28 ms for the miss; a second forecast run changed the `run_id` and the next read was a miss; with Redis stopped, `/forecast` still answered 200 with all 70 items in 2.03 s (one timeout), counted a miss and logged `cache_lookup_failed` once.
 
 ### Phase 5.5: `/predict` rate limit
 **Note (audit 2026-12-19):** `/predict` is unrated until here. Acceptable, because nothing is deployed before Phase 7.
@@ -444,7 +462,11 @@ Tests (written first):
 Verification: a curl loop over the limit returns 429.
 Done when: tests green, all 4 acceptance tests green, and the phase gate passes
 
+**Done (2026-12-23, 0bd26a4):** settings `PREDICT_RATE_LIMIT_PER_MINUTE` (default 60, a config default, not a measured capacity) and `CLIENT_IP_HEADER` (unset by default; only when set is the header trusted, so a client cannot choose its own key), both in `.env.example`. `data/cache.py` `hit_rate_limit`: a fixed one-minute window, `INCR` plus `EXPIRE 60` in one pipeline on `ratelimit:predict:{ip}:{minute}`, failing open on any Redis error. `RateLimitedError` (429 `rate_limited`); `AerocastError` gains optional `headers`, which the single handler passes through (`Retry-After`). `api/dependencies.py` gains `unix_time_dependency` (overridable, so tests cannot straddle a minute), `client_ip` and the plain-`def` `enforce_predict_rate_limit`, attached to `/predict`. Test infrastructure: the per-test fakeredis moves to the root conftest as an autouse patch of `cache.get_client`, so no test reaches a real Redis (an unreachable one times out on Windows); `api_client` no longer patches it itself. 9 new tests, including `test_phase5_predict_rate_limit_returns_429_envelope`. Real check (`redis:7-alpine`, real model, limit 5): 7 posts → 200 ×5 then 429 ×2, `Retry-After: 32`, envelope `rate_limited` with the limit and wait; key `ratelimit:predict:127.0.0.1:<minute>`; with Redis stopped, `/predict` answered 200 after one 2 s timeout and logged `rate_limit_unavailable`.
+
 **Phase 5 gate:** acceptance tests, suite and `validate` green, plus a real local run showing the cache hit ratio moving in `/metrics`. Then PROGRESS, push, PR.
+
+**Phase 5 gate passed (2026-12-23):** all 4 acceptance tests, the full suite and `validate` green (689 passed, 1 skipped by design, image 336.6 MB). One fresh end-to-end run with throwaway `postgres:16-alpine` and `redis:7-alpine`, the real model, a shell-generated token and `PREDICT_RATE_LIMIT_PER_MINUTE=5`: `/ready` 200 with model, database and cache true; live ingest 2026-11-16 to 12-18, 326 rows, 0 unresolved; forecast 201; 5× `/forecast` → `/metrics` `cache_events` miss 1, hit 4 (the spec gate); a second forecast changed the `run_id` and the next read was a miss (miss 2, hit 5); freshness gauges: forecast equal to psql's `generated_at` within 0.09 s, lead days 2, inference count 2; after a restart the ingest and forecast timestamps were reseeded exactly to the psql values and lead days stayed 2; 7× `/predict` → 200 ×5 then 429 ×2 with `Retry-After: 41`, and `http_requests_total` for `/predict` showed 200 ×5 and 429 ×2. All containers and servers stopped.
 
 ---
 

@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, date, datetime
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,7 +21,7 @@ from aerocast.data.repositories import (
     ObservationRecord,
     StationRecord,
 )
-from aerocast.db.models import ForecastRun, Station
+from aerocast.db.models import ForecastRun, Observation, Station
 
 pytestmark = pytest.mark.integration
 
@@ -248,6 +248,19 @@ def test_latest_observation_date_returns_the_most_recent_day(
     )
 
     assert repo.latest_observation_date(session) == date(2026, 9, 7)
+
+
+def test_latest_ingested_at_is_none_when_there_are_no_observations(session: Session) -> None:
+    assert repo.latest_ingested_at(session) is None
+
+
+def test_latest_ingested_at_returns_the_newest_write(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    repo.upsert_observations(session, [ObservationRecord(station_id=0, obs_date=date(2026, 9, 1))])
+    newest = session.execute(select(func.max(Observation.ingested_at))).scalar_one()
+
+    assert repo.latest_ingested_at(session) == newest
 
 
 # --------------------------------------------------------------------------

@@ -37,6 +37,8 @@ EXPECTED_PUBLIC_NAMES = {
     "upsert_observations",
     "list_observations_between",
     "latest_observation_date",
+    # Phase 5.3: the startup seed for the ingest freshness gauge.
+    "latest_ingested_at",
     "create_forecast_run",
     "insert_forecasts",
     "latest_successful_run",

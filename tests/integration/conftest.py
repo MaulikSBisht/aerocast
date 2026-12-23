@@ -134,10 +134,11 @@ def _clear_database_caches() -> None:
 def api_client(
     isolated_migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
-    """The wired app, backed by a throwaway migrated database and the fake archive.
+    """The wired app, backed by a throwaway migrated database, fakeredis and the fake archive.
 
     Routes commit for real, so the database is the per-test one that is dropped
     afterwards. Archive requests go to ``archive_helpers.BASE_URL`` for respx.
+    The cache is the root conftest's per-test fakeredis.
     """
     monkeypatch.setenv(
         "DATABASE_URL", isolated_migrated_engine.url.render_as_string(hide_password=False)

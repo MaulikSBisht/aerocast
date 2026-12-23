@@ -22,8 +22,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from aerocast.api.errors import AerocastError, ErrorEnvelope, envelope_for
 from aerocast.monitor.logging import bind_log_context, clear_log_context, get_logger
+from aerocast.monitor.metrics import record_http_request
 
 REQUEST_ID_HEADER = "x-request-id"
+
+# Metric path label for requests that matched no route.
+UNMATCHED_PATH = "unmatched"
 
 _logger = get_logger(__name__)
 
@@ -98,12 +102,28 @@ class RequestContextMiddleware:
             )
             await response(scope, receive, send_with_request_id)
         finally:
+            elapsed = perf_counter() - started
+            record_http_request(
+                method=method, path=_route_template(scope), status=status_code, seconds=elapsed
+            )
             _logger.info(
                 "http_request",
                 status=status_code,
-                duration_ms=round((perf_counter() - started) * 1000, 3),
+                duration_ms=round(elapsed * 1000, 3),
             )
             clear_log_context()
+
+
+def _route_template(scope: Scope) -> str:
+    """Return the matched route's template, so metric labels stay bounded.
+
+    The router writes the matched route into the request scope. A request that
+    matched nothing is labelled ``unmatched`` rather than by its raw path,
+    which a client could vary without limit.
+    """
+    route = scope.get("route")
+    template = getattr(route, "path_format", None)
+    return template if isinstance(template, str) else UNMATCHED_PATH
 
 
 async def handle_aerocast_error(request: Request, exc: Exception) -> JSONResponse:
@@ -119,7 +139,9 @@ async def handle_aerocast_error(request: Request, exc: Exception) -> JSONRespons
     assert isinstance(exc, AerocastError)  # noqa: S101 -- handler is registered for this type
     _logger.warning("request_failed", code=exc.code, message=exc.message)
     envelope = envelope_for(exc)
-    return JSONResponse(status_code=exc.status_code, content=envelope.model_dump())
+    return JSONResponse(
+        status_code=exc.status_code, content=envelope.model_dump(), headers=exc.headers
+    )
 
 
 async def handle_http_exception(request: Request, exc: Exception) -> JSONResponse:

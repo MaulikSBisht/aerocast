@@ -62,6 +62,15 @@ class Settings(BaseSettings):
     # Widest date range one ingest request may cover, in days.
     ingest_max_days: int = Field(default=92, ge=1)
 
+    # /predict requests one client IP may make per minute (a config default,
+    # not a measured capacity).
+    predict_rate_limit_per_minute: int = Field(default=60, ge=1)
+
+    # Header carrying the real client IP behind a proxy (``Fly-Client-IP`` on
+    # Fly.io). Unset, the socket peer is used and the header is ignored, so a
+    # client cannot pick its own rate-limit key.
+    client_ip_header: str | None = None
+
     @field_validator("log_level", mode="before")
     @classmethod
     def _normalize_log_level(cls, value: object) -> object:

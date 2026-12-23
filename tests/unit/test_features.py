@@ -430,3 +430,23 @@ def test_validate_raw_window_reports_the_first_offender_in_window_order() -> Non
 
 def test_plausible_ranges_cover_every_model_feature() -> None:
     assert set(PLAUSIBLE_RANGES) == set(FEATURE_ORDER)
+
+
+@pytest.mark.parametrize("n_features", [1, 6, 8])
+def test_validate_raw_window_wrong_feature_count_raises_naming_shape(n_features: int) -> None:
+    window = np.full((1, 30, 10, n_features), 20.0, dtype=np.float32)
+
+    with pytest.raises(ValidationFailedError) as caught:
+        validate_raw_window(window, feature_order=FEATURE_ORDER)
+
+    assert caught.value.detail == {
+        "expected_features": len(FEATURE_ORDER),
+        "shape": [1, 30, 10, n_features],
+    }
+
+
+def test_validate_raw_window_wrong_rank_raises() -> None:
+    window = np.full((30, 10, 7), 20.0, dtype=np.float32)
+
+    with pytest.raises(ValidationFailedError):
+        validate_raw_window(window, feature_order=FEATURE_ORDER)

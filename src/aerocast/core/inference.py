@@ -16,6 +16,7 @@ from aerocast.api.errors import ValidationFailedError
 from aerocast.core.aqi import band_for
 from aerocast.core.registry import ModelRegistry, Scaler
 from aerocast.monitor.logging import get_logger
+from aerocast.monitor.metrics import INFERENCE_DURATION
 
 _logger = get_logger(__name__)
 
@@ -140,7 +141,9 @@ def run_inference(
         list(schema.output_names),
         {schema.input_names[0]: checked_window, schema.input_names[1]: checked_adjacency},
     )
-    inference_ms = (perf_counter() - started) * 1000.0
+    elapsed = perf_counter() - started
+    INFERENCE_DURATION.observe(elapsed)
+    inference_ms = elapsed * 1000.0
 
     # (1, horizon, stations) -> (horizon, stations)
     predictions = denormalize_aqi(np.asarray(outputs[0])[0], registry.scaler)
