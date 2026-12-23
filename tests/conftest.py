@@ -9,9 +9,11 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
+import fakeredis
 import pytest
 
 from aerocast.config import get_settings
+from aerocast.data import cache
 
 TEST_ENV: dict[str, str] = {
     "DATABASE_URL": "postgresql+psycopg://aerocast:aerocast@localhost:5432/aerocast_test",
@@ -42,3 +44,20 @@ def _reset_settings_cache() -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def fake_redis() -> fakeredis.FakeRedis:
+    """A fresh in-memory Redis per test, decoding to ``str`` like the real client."""
+    return fakeredis.FakeRedis(decode_responses=True)
+
+
+@pytest.fixture(autouse=True)
+def _fake_cache(fake_redis: fakeredis.FakeRedis, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put fakeredis behind the process-wide client, so no test reaches a real Redis.
+
+    On Windows an unreachable Redis times out (2 s per address) rather than
+    refusing, which every cached read and rate-limited request would pay.
+    Tests of the client itself call ``build_client`` or patch this again.
+    """
+    monkeypatch.setattr(cache, "get_client", lambda: fake_redis)

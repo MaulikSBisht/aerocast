@@ -10,10 +10,11 @@ from __future__ import annotations
 from http import HTTPStatus
 
 import numpy as np
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
 
 from aerocast import __version__
+from aerocast.api.dependencies import enforce_predict_rate_limit
 from aerocast.api.schemas import (
     ForecastPointResponse,
     HealthResponse,
@@ -116,7 +117,12 @@ async def model_info() -> ModelInfoResponse:
     )
 
 
-@router.post("/predict", response_model=PredictResponse, summary="Forecast from a window")
+@router.post(
+    "/predict",
+    response_model=PredictResponse,
+    summary="Forecast from a window",
+    dependencies=[Depends(enforce_predict_rate_limit)],
+)
 async def predict(request: PredictRequest) -> PredictResponse:
     """Run the model over a caller-supplied observation window.
 
@@ -134,6 +140,8 @@ async def predict(request: PredictRequest) -> PredictResponse:
         ValidationFailedError: if the window is the wrong shape, contains a
             non-finite value, or has an implausible reading. Surfaced as 422.
         ModelLoadError: if the bundle cannot be loaded, surfaced as 503.
+        RateLimitedError: the caller's per-minute limit is spent, surfaced as
+            429 with ``Retry-After`` (raised by the route's dependency).
     """
     registry = get_registry()
 

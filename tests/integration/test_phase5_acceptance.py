@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from prometheus_client.parser import text_string_to_metric_families
 from sqlalchemy import Engine
 
+from aerocast.api.dependencies import unix_time_dependency
 from aerocast.main import create_app
 
 from .run_helpers import seed_ok_run
@@ -82,3 +83,20 @@ def test_phase5_new_run_structurally_invalidates_cache(
     assert fresh["run_id"] == str(new_run) != old["run_id"]
     assert fresh["items"][0]["predicted_aqi"] == 200.0
     assert _cache_events(api_client)["miss"] - before["miss"] == 1
+
+
+def test_phase5_predict_rate_limit_returns_429_envelope(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PREDICT_RATE_LIMIT_PER_MINUTE", "2")
+    app = create_app()
+    # Pinned mid-minute, so the window cannot roll over during the test.
+    app.dependency_overrides[unix_time_dependency] = lambda: 1_798_000_020.0
+    window = [[[20.0] * 7 for _ in range(10)] for _ in range(30)]
+
+    with TestClient(app) as client:
+        statuses = [client.post("/predict", json={"window": window}).status_code for _ in range(2)]
+        limited = client.post("/predict", json={"window": window})
+
+    assert statuses == [200, 200]
+    assert limited.status_code == 429
+    assert limited.json()["error"]["code"] == "rate_limited"
+    assert int(limited.headers["retry-after"]) > 0

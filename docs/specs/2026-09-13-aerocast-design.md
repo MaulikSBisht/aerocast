@@ -255,7 +255,7 @@ DATABASE_URL, REDIS_URL, INTERNAL_TOKEN,
 MODEL_RELEASE_TAG, LOG_LEVEL, ENVIRONMENT
 ```
 
-Non-secret settings with defaults: `OPENAQ_ARCHIVE_URL` (the public bucket's HTTPS endpoint), `INGEST_LAG_DAYS` (4) and `INGEST_MAX_DAYS` (92). The archive needs no credentials.
+Non-secret settings with defaults: `OPENAQ_ARCHIVE_URL` (the public bucket's HTTPS endpoint), `INGEST_LAG_DAYS` (4), `INGEST_MAX_DAYS` (92), `PREDICT_RATE_LIMIT_PER_MINUTE` (60 per client IP, fixed one-minute window, failing open without Redis) and `CLIENT_IP_HEADER` (unset; `Fly-Client-IP` in production, trusted only when set). The archive needs no credentials.
 
 Local dev uses `.env` (gitignored) plus `.env.example` (committed, no values). Production uses `fly secrets`. CI uses GitHub Actions secrets.
 

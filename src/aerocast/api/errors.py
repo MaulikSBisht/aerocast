@@ -6,6 +6,7 @@ as required by the design spec. Nothing else in the codebase builds an error bod
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
@@ -56,16 +57,24 @@ class AerocastError(Exception):
     code: str = "internal_error"
     status_code: HTTPStatus = HTTPStatus.INTERNAL_SERVER_ERROR
 
-    def __init__(self, message: str, *, detail: dict[str, Any] | None = None) -> None:
-        """Store the message and optional structured detail.
+    def __init__(
+        self,
+        message: str,
+        *,
+        detail: dict[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        """Store the message, optional structured detail and response headers.
 
         Args:
             message: Human-readable description, safe to show a caller.
             detail: Optional structured context attached to the envelope.
+            headers: Optional headers for the error response, e.g. ``Retry-After``.
         """
         super().__init__(message)
         self.message = message
         self.detail = detail
+        self.headers = dict(headers or {})
 
 
 class NotFoundError(AerocastError):
@@ -139,3 +148,10 @@ def envelope_for(error: AerocastError) -> ErrorEnvelope:
         The envelope carrying the error's code, message and detail.
     """
     return ErrorEnvelope.from_parts(code=error.code, message=error.message, detail=error.detail)
+
+
+class RateLimitedError(AerocastError):
+    """The caller sent more requests this minute than the limit allows."""
+
+    code = "rate_limited"
+    status_code = HTTPStatus.TOO_MANY_REQUESTS

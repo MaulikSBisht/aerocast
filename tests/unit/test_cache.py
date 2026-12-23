@@ -21,6 +21,7 @@ from aerocast.data.cache import (
     check_connection,
     forecast_cache_key,
     get_client,
+    hit_rate_limit,
     read_through,
 )
 
@@ -160,3 +161,38 @@ def test_read_through_write_error_still_returns_loaded_value() -> None:
             raise redis.TimeoutError("slow")
 
     assert read_through("k", lambda: "payload", client=ReadOnly(decode_responses=True)) == "payload"
+
+
+# --------------------------------------------------------------------------
+# /predict rate limit (Phase 5.5)
+# --------------------------------------------------------------------------
+
+MINUTE_START = 1_798_000_020.0 - (1_798_000_020.0 % 60)
+
+
+def test_hit_rate_limit_allows_limit_then_refuses_with_retry_after() -> None:
+    client = fakeredis.FakeRedis(decode_responses=True)
+    now = MINUTE_START + 15.2
+
+    decisions = [hit_rate_limit("1.2.3.4", limit=2, now=now, client=client) for _ in range(3)]
+
+    assert [d.allowed for d in decisions] == [True, True, False]
+    assert decisions[-1].retry_after == 45
+
+
+def test_hit_rate_limit_window_is_per_ip_and_per_minute() -> None:
+    client = fakeredis.FakeRedis(decode_responses=True)
+    hit_rate_limit("a", limit=1, now=MINUTE_START, client=client)
+
+    assert hit_rate_limit("a", limit=1, now=MINUTE_START + 59.9, client=client).allowed is False
+    assert hit_rate_limit("b", limit=1, now=MINUTE_START + 59.9, client=client).allowed is True
+    assert hit_rate_limit("a", limit=1, now=MINUTE_START + 60, client=client).allowed is True
+
+
+def test_hit_rate_limit_key_expires_with_its_window() -> None:
+    client = fakeredis.FakeRedis(decode_responses=True)
+
+    hit_rate_limit("a", limit=1, now=MINUTE_START, client=client)
+
+    (key,) = client.keys("ratelimit:predict:*")
+    assert 0 < client.ttl(key) <= 60

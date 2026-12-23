@@ -8,8 +8,10 @@ database instead (PLAN.md 5.4).
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 
@@ -22,6 +24,9 @@ from aerocast.monitor.metrics import CACHE_EVENTS
 _logger = get_logger(__name__)
 
 CONNECT_TIMEOUT_SECONDS = 2.0
+
+# Length of one rate-limit window.
+RATE_WINDOW_SECONDS = 60
 
 # Spec §5. A new forecast run changes the key, so the TTL only bounds memory.
 CACHE_TTL_SECONDS = 6 * 3600
@@ -149,3 +154,47 @@ def read_through(
     except redis.RedisError as exc:
         _logger.warning("cache_write_failed", key=key, error=str(exc))
     return value
+
+
+@dataclass(frozen=True)
+class RateDecision:
+    """Whether a request may proceed, and how long to wait if not."""
+
+    allowed: bool
+    retry_after: int = 0
+
+
+def hit_rate_limit(
+    client_ip: str, *, limit: int, now: float, client: redis.Redis | None = None
+) -> RateDecision:
+    """Count one ``/predict`` request in the caller's fixed one-minute window.
+
+    The key carries the window number and expires with it. If Redis fails,
+    the request is allowed (fails open) and a warning is logged: a sleeping
+    cache must not take ``/predict`` down with it.
+
+    Args:
+        client_ip: The rate-limit key, the caller's address.
+        limit: Requests allowed per window.
+        now: Current Unix time in seconds.
+        client: The Redis client; the process-wide one by default.
+
+    Returns:
+        The decision; ``retry_after`` is the whole seconds left in the window
+        when refused.
+    """
+    window = int(now // RATE_WINDOW_SECONDS)
+    key = f"ratelimit:predict:{client_ip}:{window}"
+    redis_client = client if client is not None else get_client()
+    try:
+        pipe = redis_client.pipeline()
+        pipe.incr(key)
+        pipe.expire(key, RATE_WINDOW_SECONDS)
+        count = int(pipe.execute()[0])
+    except redis.RedisError as exc:
+        _logger.warning("rate_limit_unavailable", error=str(exc))
+        return RateDecision(allowed=True)
+    if count <= limit:
+        return RateDecision(allowed=True)
+    window_end = (window + 1) * RATE_WINDOW_SECONDS
+    return RateDecision(allowed=False, retry_after=max(1, math.ceil(window_end - now)))

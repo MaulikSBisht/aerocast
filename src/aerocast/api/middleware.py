@@ -139,7 +139,9 @@ async def handle_aerocast_error(request: Request, exc: Exception) -> JSONRespons
     assert isinstance(exc, AerocastError)  # noqa: S101 -- handler is registered for this type
     _logger.warning("request_failed", code=exc.code, message=exc.message)
     envelope = envelope_for(exc)
-    return JSONResponse(status_code=exc.status_code, content=envelope.model_dump())
+    return JSONResponse(
+        status_code=exc.status_code, content=envelope.model_dump(), headers=exc.headers
+    )
 
 
 async def handle_http_exception(request: Request, exc: Exception) -> JSONResponse:
