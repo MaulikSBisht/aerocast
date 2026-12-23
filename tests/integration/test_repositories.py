@@ -10,6 +10,7 @@ import uuid
 from datetime import UTC, date, datetime
 
 import pytest
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,9 +21,16 @@ from aerocast.data.repositories import (
     ObservationRecord,
     StationRecord,
 )
-from aerocast.db.models import ForecastRun
+from aerocast.db.models import ForecastRun, Station
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def session(session: Session) -> Session:
+    """The shared session with the seeded stations cleared, inside its rollback."""
+    session.execute(delete(Station))
+    return session
 
 
 def _station(index: int) -> StationRecord:
@@ -30,6 +38,7 @@ def _station(index: int) -> StationRecord:
         id=index,
         openaq_location_id=8000 + index,
         name=f"Station {index}",
+        archive_name=f"Archive station {index}",
         latitude=28.0 + index / 100,
         longitude=77.0 + index / 100,
     )
@@ -68,7 +77,12 @@ def test_upsert_stations_updates_an_existing_row_in_place(session: Session) -> N
     repo.upsert_stations(session, [_station(0)])
 
     renamed = StationRecord(
-        id=0, openaq_location_id=8000, name="Renamed", latitude=1.0, longitude=2.0
+        id=0,
+        openaq_location_id=8000,
+        name="Renamed",
+        archive_name="Renamed",
+        latitude=1.0,
+        longitude=2.0,
     )
     repo.upsert_stations(session, [renamed])
 
@@ -148,28 +162,6 @@ def test_upsert_observations_is_idempotent_when_replayed(
     assert len(rows) == 2
 
 
-def test_upsert_observations_records_the_imputed_flag(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    day = date(2026, 9, 1)
-    repo.upsert_observations(
-        session,
-        [ObservationRecord(station_id=0, obs_date=day, pm25=10.0, imputed=True)],
-    )
-
-    rows = repo.list_observations_between(session, day, day)
-    assert rows[0].imputed is True
-
-
-def test_upsert_observations_defaults_imputed_to_false(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    day = date(2026, 9, 1)
-    repo.upsert_observations(session, [ObservationRecord(station_id=0, obs_date=day, pm25=1.0)])
-
-    assert repo.list_observations_between(session, day, day)[0].imputed is False
-
-
 def test_upsert_observations_for_an_unknown_station_violates_the_foreign_key(
     session: Session, stations: list[StationRecord]
 ) -> None:
@@ -237,38 +229,6 @@ def test_list_observations_between_is_ordered_by_station_then_date(
     ]
 
 
-def test_count_imputed_between_counts_only_imputed_rows(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    repo.upsert_observations(
-        session,
-        [
-            ObservationRecord(station_id=0, obs_date=date(2026, 9, 1), imputed=True),
-            ObservationRecord(station_id=0, obs_date=date(2026, 9, 2), imputed=True),
-            ObservationRecord(station_id=0, obs_date=date(2026, 9, 3), imputed=False),
-        ],
-    )
-
-    count = repo.count_imputed_between(session, date(2026, 9, 1), date(2026, 9, 3))
-
-    assert count == 2
-
-
-def test_count_imputed_between_can_filter_to_one_station(
-    session: Session, stations: list[StationRecord]
-) -> None:
-    day = date(2026, 9, 1)
-    repo.upsert_observations(
-        session,
-        [
-            ObservationRecord(station_id=0, obs_date=day, imputed=True),
-            ObservationRecord(station_id=1, obs_date=day, imputed=True),
-        ],
-    )
-
-    assert repo.count_imputed_between(session, day, day, station_id=0) == 1
-
-
 def test_latest_observation_date_is_none_when_there_are_no_observations(
     session: Session,
 ) -> None:
@@ -306,6 +266,8 @@ def _create_run(
         status=status,
         inference_ms=12.5,
         generated_at=generated_at,
+        # A failed run must name its failure (migration 0004).
+        failure_code="insufficient_data" if status == ForecastRun.STATUS_FAILED else None,
     )
 
 
@@ -518,3 +480,121 @@ def test_latest_drift_results_returns_only_the_most_recent_run(session: Session)
 
 def test_latest_drift_results_is_empty_when_no_drift_has_run(session: Session) -> None:
     assert repo.latest_drift_results(session) == []
+
+
+def test_create_forecast_run_failed_stores_failure_code_and_detail(session: Session) -> None:
+    run = repo.create_forecast_run(
+        session,
+        model_version="1.0.0",
+        window_start=date(2026, 8, 3),
+        window_end=date(2026, 9, 1),
+        status=ForecastRun.STATUS_FAILED,
+        failure_code="insufficient_data",
+        failure_detail={"stations": [{"station_id": 3, "name": "indirapuram"}]},
+    )
+    session.expire_all()
+
+    stored = session.get(ForecastRun, run.id)
+    assert stored is not None
+    assert stored.failure_code == "insufficient_data"
+    assert stored.failure_detail == {"stations": [{"station_id": 3, "name": "indirapuram"}]}
+    assert stored.inference_ms is None
+
+
+def test_create_forecast_run_stores_imputed_days(session: Session) -> None:
+    run = repo.create_forecast_run(
+        session,
+        model_version="1.0.0",
+        window_start=date(2026, 8, 3),
+        window_end=date(2026, 9, 1),
+        status=ForecastRun.STATUS_OK,
+        inference_ms=3.0,
+        imputed_days={0: 1, 3: 3},
+    )
+    session.expire_all()
+
+    stored = session.get(ForecastRun, run.id)
+    assert stored is not None
+    assert stored.imputed_days == {"0": 1, "3": 3}
+    assert stored.failure_code is None
+
+
+def test_list_forecast_history_with_runs_pairs_each_row_with_its_run(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    day = date(2026, 9, 2)
+    older = _create_run(session, generated_at=datetime(2026, 8, 30, tzinfo=UTC))
+    newer = _create_run(session, generated_at=datetime(2026, 8, 31, tzinfo=UTC))
+    for run, value in ((older, 10.0), (newer, 20.0)):
+        repo.insert_forecasts(
+            session,
+            run.id,
+            [ForecastRecord(station_id=0, target_date=day, predicted_aqi=value, aqi_band="Good")],
+        )
+
+    pairs = repo.list_forecast_history_with_runs(session, day, day)
+
+    # No dedupe: every run's prediction for the date, oldest run first.
+    assert [(forecast.predicted_aqi, run.id) for forecast, run in pairs] == [
+        (10.0, older.id),
+        (20.0, newer.id),
+    ]
+
+
+def test_list_forecast_history_with_runs_filters_station_and_dates(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    run = _create_run(session)
+    repo.insert_forecasts(
+        session,
+        run.id,
+        [
+            ForecastRecord(
+                station_id=station,
+                target_date=date(2026, 9, day),
+                predicted_aqi=1.0,
+                aqi_band="Good",
+            )
+            for station in range(3)
+            for day in (1, 2, 3)
+        ],
+    )
+
+    pairs = repo.list_forecast_history_with_runs(
+        session, date(2026, 9, 2), date(2026, 9, 3), station_id=1
+    )
+
+    assert [(f.station_id, f.target_date.day) for f, _ in pairs] == [(1, 2), (1, 3)]
+
+
+def test_observed_aqi_between_maps_station_days_including_null(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    repo.upsert_observations(
+        session,
+        [
+            ObservationRecord(station_id=0, obs_date=date(2026, 9, 1), aqi=150.0),
+            ObservationRecord(station_id=1, obs_date=date(2026, 9, 1), aqi=None),
+            ObservationRecord(station_id=0, obs_date=date(2026, 9, 9), aqi=90.0),
+        ],
+    )
+
+    observed = repo.observed_aqi_between(session, date(2026, 9, 1), date(2026, 9, 2))
+
+    assert observed == {(0, date(2026, 9, 1)): 150.0, (1, date(2026, 9, 1)): None}
+
+
+def test_observed_aqi_between_can_filter_to_one_station(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    repo.upsert_observations(
+        session,
+        [
+            ObservationRecord(station_id=station, obs_date=date(2026, 9, 1), aqi=100.0)
+            for station in range(3)
+        ],
+    )
+
+    observed = repo.observed_aqi_between(session, date(2026, 9, 1), date(2026, 9, 1), station_id=2)
+
+    assert observed == {(2, date(2026, 9, 1)): 100.0}

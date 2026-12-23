@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -28,6 +31,14 @@ class InputSchemaResponse(BaseModel):
     output_shape: list[int]
 
 
+class KnownLimitationResponse(BaseModel):
+    """One limitation of the served model."""
+
+    code: str
+    title: str
+    text: str
+
+
 class ModelInfoResponse(BaseModel):
     """Everything a caller needs to know about the served model."""
 
@@ -43,6 +54,9 @@ class ModelInfoResponse(BaseModel):
     station_order: list[str]
     input_schema: InputSchemaResponse
     published_metrics: dict[str, float]
+    known_limitations: list[KnownLimitationResponse] = Field(
+        description="What this model cannot be trusted for (spec §15)."
+    )
 
 
 class ForecastPointResponse(BaseModel):
@@ -117,3 +131,108 @@ class ReadyResponse(BaseModel):
 
     status: str = Field(description="'ready' or 'not_ready'.")
     checks: dict[str, bool]
+
+
+class IngestRequest(BaseModel):
+    """Body of ``POST /internal/ingest``; both dates are optional (spec §5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class StationDayResponse(BaseModel):
+    """A station-day the archive has no file for."""
+
+    station_id: int
+    day: date
+
+
+class IngestResponse(BaseModel):
+    """What one ingest wrote and what it could not find."""
+
+    start_date: date
+    end_date: date
+    rows_upserted: int
+    days_without_file: list[StationDayResponse]
+    unresolved_readings: dict[str, int] = Field(
+        description="Readings no unit rule accepted, by pollutant; they are left out."
+    )
+
+
+class ForecastRunResponse(BaseModel):
+    """A forecast run the job saved (``POST /internal/forecast``)."""
+
+    run_id: str
+    status: str
+    model_version: str
+    window_start: date
+    window_end: date
+    target_dates: list[date]
+    inference_ms: float | None
+    imputed_days: dict[str, int] = Field(
+        description="Days filled by gap fill per station id, out of the window's 30."
+    )
+    clipped_values: int
+
+
+class StationSourceResponse(BaseModel):
+    """A model slot and the archive station whose data really feeds it (D8)."""
+
+    id: int
+    slot: str
+    source_name: str
+    source_location_id: int
+    latitude: float
+    longitude: float
+
+
+class ForecastItemResponse(BaseModel):
+    """One station's predicted AQI for one target date."""
+
+    station: StationSourceResponse
+    target_date: date
+    lead_days: int = Field(description="Target date minus today in IST; negative is past.")
+    predicted_aqi: float
+    aqi_band: str
+    imputed_inputs: int | None = Field(
+        description="Days of this station's 30-day input window that were filled in."
+    )
+    co_source: Literal["observed", "training_fill"]
+
+
+class ForecastResponse(BaseModel):
+    """The latest successful forecast run (``GET /forecast``)."""
+
+    run_id: str
+    generated_at: datetime
+    model_version: str
+    window_start: date
+    data_through: date = Field(description="Last day of observed data in the input window.")
+    aqi_method: Literal["cpcb_style_daily_mean"]
+    items: list[ForecastItemResponse]
+
+
+class HistoryItemResponse(BaseModel):
+    """One run's prediction for a station and date, next to the observed AQI."""
+
+    run_id: str
+    generated_at: datetime
+    model_version: str
+    data_through: date
+    station: StationSourceResponse
+    target_date: date
+    lead_days_at_generation: int
+    predicted_aqi: float
+    aqi_band: str
+    observed_aqi: float | None
+
+
+class ForecastHistoryResponse(BaseModel):
+    """Past predictions for a target date range (``GET /forecast/history``)."""
+
+    start_date: date
+    end_date: date
+    aqi_method: Literal["cpcb_style_daily_mean"]
+    items: list[HistoryItemResponse]

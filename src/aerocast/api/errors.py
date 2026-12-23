@@ -115,6 +115,20 @@ class InsufficientDataError(AerocastError):
     status_code = HTTPStatus.UNPROCESSABLE_ENTITY
 
 
+class InputOutOfRangeError(AerocastError):
+    """The built window fails the input guard: a unit or scale error is likely (R6)."""
+
+    code = "input_out_of_range"
+    status_code = HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+class UpstreamError(AerocastError):
+    """An external data source failed or returned something unusable."""
+
+    code = "upstream_error"
+    status_code = HTTPStatus.BAD_GATEWAY
+
+
 def envelope_for(error: AerocastError) -> ErrorEnvelope:
     """Render an :class:`AerocastError` into the error envelope.
 

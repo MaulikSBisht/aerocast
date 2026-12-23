@@ -19,7 +19,7 @@ predictions. The two never share code or file paths, and nothing here imports to
 ```
 GitHub Actions (cron, daily 02:30 IST)
    │
-   ├─ POST /internal/ingest   → pull yesterday's OpenAQ data
+   ├─ POST /internal/ingest   → ingest the newest archived days (~72 h publication lag)
    ├─ POST /internal/forecast → run inference, store forecast
    └─ POST /internal/drift    → compare distributions, store result
                     │
@@ -31,7 +31,7 @@ GitHub Actions (cron, daily 02:30 IST)
       │  api/       routes, schemas      │
       │  core/      registry, features,  │
       │             inference, aqi bands │
-      │  data/      openaq client, repos │
+      │  data/      openaq archive, repos│
       │  monitor/   drift, metrics, logs │
       │  db/        models, migrations   │
       └───┬────────────┬─────────────┬───┘
@@ -43,6 +43,59 @@ GitHub Actions (cron, daily 02:30 IST)
 
 Managed free tiers rather than self-hosted sidecars: a 256 MB Fly machine cannot hold
 Postgres, Redis, Prometheus and Grafana alongside the app.
+
+---
+
+## Data freshness
+
+Observations come from the public [OpenAQ S3 archive](https://docs.openaq.org/aws/about)
+(`s3://openaq-data-archive`, no API key), one file per station per day.
+
+The archive is published late. A day's file appears at about 00:00 IST four days later,
+roughly 72 hours after that day ends (seen in the bucket's object timestamps on
+2026-12-17). The daily job therefore works from data that ends four days back:
+
+- the newest day it can ingest on day T is T-4;
+- the 7-day forecast covers T-3 to T+3, so its effective lead time is about 3 to 4 days;
+- nothing is imputed to close that gap, and every forecast carries explicit target dates.
+
+### Station mapping
+
+Seven of the model's ten station slots were trained on a neighbouring station's data,
+because the location ID list in the research repo's download script is shifted. The
+service feeds each slot the same location ID that training used, so the inputs match
+what the weights learned. A forecast labelled with one of those slot names is therefore
+a forecast for the archive station listed beside it:
+
+| Slot | Name | Location ID | Data comes from |
+|---|---|---|---|
+| 0 | `anand_vihar` | 8472 | Bawana, Delhi - DPCC |
+| 1 | `bawana` | 11603 | Chandni Chowk, Delhi - IITM |
+| 2 | `chandni_chowk` | 6931 | Dwarka-Sector 8, Delhi - DPCC |
+| 3 | `dwarka_sector8` | 6924 | Indirapuram, Ghaziabad - UPPCB |
+| 4 | `indirapuram` | 8235 | Jahangirpuri, Delhi - DPCC |
+| 5 | `lodhi_road` | 7005 | Loni, Ghaziabad - UPPCB |
+| 6 | `loni` | 8239 | Okhla Phase-2, Delhi - DPCC |
+| 7 | `rohini` | 10831 | Rohini, Delhi - DPCC |
+| 8 | `sector1_noida` | 6980 | Sector-1, Noida - UPPCB |
+| 9 | `wazirpur` | 8915 | Wazirpur, Delhi - DPCC |
+
+The model's static adjacency matrix was built from the coordinates of the slot names,
+so for those seven slots it doesn't describe where the data comes from either.
+
+### Known limitations
+
+Model `v1.0.0` has flaws that come from its training data, not from this service. The
+service serves it faithfully and says so:
+
+- seven of the ten stations were trained on a neighbouring station's data (table above);
+- the CO input carries little real information: training discarded CO for nine of the ten stations;
+- the published validation error is not a measure of forecasting skill: the training data has no observations from 2022 to February 2025, so the validation days were all filled in;
+- the AQI is CPCB-style, from daily means, not the official index;
+- only 3 to 4 of the 7 forecast days are in the future.
+
+The full list is in [spec §15](docs/specs/2026-09-13-aerocast-design.md#15-known-limitations).
+A retrained v2 that removes the first three is being specified (PLAN.md step U).
 
 ---
 
@@ -247,7 +300,7 @@ Four tiers, all run by `make validate`:
 4. **Deploy smoke** — post-deploy, CI compares the live `/model-info` version to
    `models/manifest.json`. *(From Phase 7.)*
 
-External HTTP is always mocked with `respx`; the OpenAQ API is never called in tests.
+External HTTP is always mocked with `respx`; the OpenAQ archive is never called in tests.
 
 Coverage floors are per package, declared in `[tool.aerocast.coverage]` in
 `pyproject.toml` and enforced by `scripts/check_coverage.py`. `api/` and `main.py`

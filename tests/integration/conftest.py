@@ -11,13 +11,16 @@ from collections.abc import Iterator
 
 import pytest
 from alembic import command
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from aerocast.db.session import build_session_factory
+from aerocast.db.session import build_session_factory, get_engine, get_session_factory
+from aerocast.main import create_app
 
 from .alembic_helpers import alembic_config
+from .archive_helpers import BASE_URL
 
 POSTGRES_IMAGE = "postgres:16-alpine"
 
@@ -118,3 +121,31 @@ def session(migrated_engine: Engine) -> Iterator[Session]:
         db_session.close()
         transaction.rollback()
         connection.close()
+
+
+def _clear_database_caches() -> None:
+    if get_engine.cache_info().currsize:
+        get_engine().dispose()
+    get_engine.cache_clear()
+    get_session_factory.cache_clear()
+
+
+@pytest.fixture
+def api_client(
+    isolated_migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient]:
+    """The wired app, backed by a throwaway migrated database and the fake archive.
+
+    Routes commit for real, so the database is the per-test one that is dropped
+    afterwards. Archive requests go to ``archive_helpers.BASE_URL`` for respx.
+    """
+    monkeypatch.setenv(
+        "DATABASE_URL", isolated_migrated_engine.url.render_as_string(hide_password=False)
+    )
+    monkeypatch.setenv("OPENAQ_ARCHIVE_URL", BASE_URL)
+    _clear_database_caches()
+    try:
+        with TestClient(create_app()) as client:
+            yield client
+    finally:
+        _clear_database_caches()

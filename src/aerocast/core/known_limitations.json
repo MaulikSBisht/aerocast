@@ -1,0 +1,36 @@
+{
+  "model_version": "1.0.0",
+  "source": "docs/specs/2026-09-13-aerocast-design.md §15; a test keeps the two in step",
+  "limitations": [
+    {
+      "code": "shifted_stations",
+      "title": "Shifted stations",
+      "text": "Seven of the ten slots were trained on a neighbouring station's data; each forecast names the station that really feeds its slot."
+    },
+    {
+      "code": "co_input",
+      "title": "CO input",
+      "text": "Training dropped most CO readings through a unit mismatch, so nine slots use training's seasonal CO fill and only Wazirpur reads observed CO."
+    },
+    {
+      "code": "unsupported_metrics",
+      "title": "Unsupported metrics",
+      "text": "The published validation error was scored almost entirely on filled-in days, so it does not measure forecasting skill."
+    },
+    {
+      "code": "no_baseline",
+      "title": "No baseline",
+      "text": "The published error has no persistence or climatology comparison; live accuracy will be reported only next to a persistence baseline."
+    },
+    {
+      "code": "aqi_method",
+      "title": "AQI method",
+      "text": "The AQI is CPCB-style, from daily means of PM2.5, PM10, NO2, SO2 and O3; it is not the official CPCB index."
+    },
+    {
+      "code": "lead_time",
+      "title": "Lead time",
+      "text": "The archive publishes about 72 hours late, so only 3 to 4 of the 7 forecast days lie in the future."
+    }
+  ]
+}

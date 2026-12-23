@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
@@ -37,7 +37,6 @@ class Settings(BaseSettings):
 
     database_url: SecretStr
     redis_url: SecretStr
-    openaq_api_key: SecretStr
     internal_token: SecretStr
     model_release_tag: str
 
@@ -51,6 +50,17 @@ class Settings(BaseSettings):
     # from here. Relative paths resolve against the process working directory,
     # which is /app in the container.
     model_dir: Path = Path("models")
+
+    # HTTPS endpoint of the public OpenAQ archive. Not a secret: the bucket
+    # takes no credentials.
+    openaq_archive_url: HttpUrl = HttpUrl("https://openaq-data-archive.s3.amazonaws.com")
+
+    # The archive publishes about 72 h late (spec §5 "Data freshness"); a
+    # default ingest ends this many days before today in IST.
+    ingest_lag_days: int = Field(default=4, ge=0)
+
+    # Widest date range one ingest request may cover, in days.
+    ingest_max_days: int = Field(default=92, ge=1)
 
     @field_validator("log_level", mode="before")
     @classmethod

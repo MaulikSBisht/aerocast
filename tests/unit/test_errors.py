@@ -9,9 +9,11 @@ import pytest
 from aerocast.api.errors import (
     AerocastError,
     ErrorEnvelope,
+    InputOutOfRangeError,
     NotFoundError,
     ServiceUnavailableError,
     UnauthorizedError,
+    UpstreamError,
     ValidationFailedError,
     envelope_for,
 )
@@ -56,6 +58,7 @@ def test_aerocast_error_accepts_structured_detail() -> None:
         (UnauthorizedError, "unauthorized", HTTPStatus.UNAUTHORIZED),
         (ValidationFailedError, "validation_failed", HTTPStatus.UNPROCESSABLE_ENTITY),
         (ServiceUnavailableError, "service_unavailable", HTTPStatus.SERVICE_UNAVAILABLE),
+        (InputOutOfRangeError, "input_out_of_range", HTTPStatus.UNPROCESSABLE_ENTITY),
     ],
 )
 def test_error_subclass_has_expected_code_and_status(
@@ -73,4 +76,17 @@ def test_envelope_for_builds_envelope_from_an_aerocast_error() -> None:
 
     assert envelope_for(error).model_dump() == {
         "error": {"code": "not_found", "message": "no forecast", "detail": {"run_id": "abc"}}
+    }
+
+
+def test_upstream_error_maps_to_502_envelope() -> None:
+    error = UpstreamError("archive unavailable", detail={"status": 503})
+
+    assert error.status_code == HTTPStatus.BAD_GATEWAY
+    assert envelope_for(error).model_dump() == {
+        "error": {
+            "code": "upstream_error",
+            "message": "archive unavailable",
+            "detail": {"status": 503},
+        }
     }

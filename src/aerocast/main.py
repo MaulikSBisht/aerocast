@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from aerocast import __version__
+from aerocast.api.forecasts import router as forecast_router
+from aerocast.api.internal import router as internal_router
 from aerocast.api.middleware import RequestContextMiddleware, register_exception_handlers
 from aerocast.api.routes import router as public_router
 from aerocast.config import Settings, get_settings
@@ -65,4 +67,6 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     register_exception_handlers(app)
     app.include_router(public_router)
+    app.include_router(forecast_router)
+    app.include_router(internal_router)
     return app
