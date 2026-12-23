@@ -147,3 +147,19 @@ class IngestResponse(BaseModel):
     unresolved_readings: dict[str, int] = Field(
         description="Readings no unit rule accepted, by pollutant; they are left out."
     )
+
+
+class ForecastRunResponse(BaseModel):
+    """A forecast run the job saved (``POST /internal/forecast``)."""
+
+    run_id: str
+    status: str
+    model_version: str
+    window_start: date
+    window_end: date
+    target_dates: list[date]
+    inference_ms: float | None
+    imputed_days: dict[str, int] = Field(
+        description="Days filled by gap fill per station id, out of the window's 30."
+    )
+    clipped_values: int

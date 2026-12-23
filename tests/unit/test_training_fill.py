@@ -15,6 +15,7 @@ from aerocast.core.training_fill import (
     DEFAULT_PATH,
     FEATURES,
     TrainingFill,
+    get_training_fill,
     load_training_fill,
 )
 
@@ -117,3 +118,8 @@ def test_training_fill_malformed_table_raises(
 def test_training_fill_unknown_slot_raises_key_error(committed: TrainingFill) -> None:
     with pytest.raises(KeyError):
         committed.value("vasundhra", "pm25", date(2026, 1, 1))
+
+
+def test_get_training_fill_is_loaded_once() -> None:
+    assert get_training_fill() is get_training_fill()
+    assert get_training_fill().slots == SLOTS

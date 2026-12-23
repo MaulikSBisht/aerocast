@@ -266,6 +266,8 @@ def _create_run(
         status=status,
         inference_ms=12.5,
         generated_at=generated_at,
+        # A failed run must name its failure (migration 0004).
+        failure_code="insufficient_data" if status == ForecastRun.STATUS_FAILED else None,
     )
 
 
@@ -478,3 +480,40 @@ def test_latest_drift_results_returns_only_the_most_recent_run(session: Session)
 
 def test_latest_drift_results_is_empty_when_no_drift_has_run(session: Session) -> None:
     assert repo.latest_drift_results(session) == []
+
+
+def test_create_forecast_run_failed_stores_failure_code_and_detail(session: Session) -> None:
+    run = repo.create_forecast_run(
+        session,
+        model_version="1.0.0",
+        window_start=date(2026, 8, 3),
+        window_end=date(2026, 9, 1),
+        status=ForecastRun.STATUS_FAILED,
+        failure_code="insufficient_data",
+        failure_detail={"stations": [{"station_id": 3, "name": "indirapuram"}]},
+    )
+    session.expire_all()
+
+    stored = session.get(ForecastRun, run.id)
+    assert stored is not None
+    assert stored.failure_code == "insufficient_data"
+    assert stored.failure_detail == {"stations": [{"station_id": 3, "name": "indirapuram"}]}
+    assert stored.inference_ms is None
+
+
+def test_create_forecast_run_stores_imputed_days(session: Session) -> None:
+    run = repo.create_forecast_run(
+        session,
+        model_version="1.0.0",
+        window_start=date(2026, 8, 3),
+        window_end=date(2026, 9, 1),
+        status=ForecastRun.STATUS_OK,
+        inference_ms=3.0,
+        imputed_days={0: 1, 3: 3},
+    )
+    session.expire_all()
+
+    stored = session.get(ForecastRun, run.id)
+    assert stored is not None
+    assert stored.imputed_days == {"0": 1, "3": 3}
+    assert stored.failure_code is None

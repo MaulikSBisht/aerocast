@@ -17,6 +17,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Self
 
@@ -115,3 +116,13 @@ def load_training_fill(path: Path = DEFAULT_PATH) -> TrainingFill:
     """
     parsed = _TrainingFillFile.model_validate_json(path.read_bytes())
     return TrainingFill(source=parsed.source, _values=parsed.fill)
+
+
+@lru_cache(maxsize=1)
+def get_training_fill() -> TrainingFill:
+    """Return the committed table, loaded once per process.
+
+    Raises:
+        pydantic.ValidationError: the packaged file is malformed.
+    """
+    return load_training_fill()

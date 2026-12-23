@@ -9,6 +9,7 @@ import pytest
 from aerocast.api.errors import (
     AerocastError,
     ErrorEnvelope,
+    InputOutOfRangeError,
     NotFoundError,
     ServiceUnavailableError,
     UnauthorizedError,
@@ -57,6 +58,7 @@ def test_aerocast_error_accepts_structured_detail() -> None:
         (UnauthorizedError, "unauthorized", HTTPStatus.UNAUTHORIZED),
         (ValidationFailedError, "validation_failed", HTTPStatus.UNPROCESSABLE_ENTITY),
         (ServiceUnavailableError, "service_unavailable", HTTPStatus.SERVICE_UNAVAILABLE),
+        (InputOutOfRangeError, "input_out_of_range", HTTPStatus.UNPROCESSABLE_ENTITY),
     ],
 )
 def test_error_subclass_has_expected_code_and_status(

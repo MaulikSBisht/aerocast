@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Any
 
 from sqlalchemy import (
     REAL,
@@ -24,6 +25,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -86,6 +88,9 @@ class ForecastRun(Base):
     __tablename__ = "forecast_runs"
     __table_args__ = (
         CheckConstraint("status IN ('ok', 'failed')", name="ck_forecast_runs_status"),
+        CheckConstraint(
+            "(status = 'failed') = (failure_code IS NOT NULL)", name="ck_forecast_runs_failure"
+        ),
     )
 
     STATUS_OK = "ok"
@@ -101,6 +106,12 @@ class ForecastRun(Base):
     # Null on a failed run, which never reached inference.
     inference_ms: Mapped[float | None] = mapped_column(REAL, nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False)
+    # Set exactly when status is failed: the error code and its detail, which
+    # names the offending station (migration 0004, D11/D14).
+    failure_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    failure_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # Imputed days per station id in the window, for GET /forecast (R7).
+    imputed_days: Mapped[dict[str, int] | None] = mapped_column(JSONB, nullable=True)
 
 
 class Forecast(Base):

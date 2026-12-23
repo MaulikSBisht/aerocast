@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Any, cast
 
@@ -35,6 +35,9 @@ def create_forecast_run(
     status: str,
     inference_ms: float | None = None,
     generated_at: datetime | None = None,
+    failure_code: str | None = None,
+    failure_detail: Mapping[str, Any] | None = None,
+    imputed_days: Mapping[int, int] | None = None,
 ) -> ForecastRun:
     """Record one execution of the forecast job.
 
@@ -47,12 +50,17 @@ def create_forecast_run(
         inference_ms: Measured inference time, absent on a failed run.
         generated_at: Override the server timestamp. Used when backfilling a
             run for a past date; left unset, the database supplies ``now()``.
+        failure_code: Error code of a failed run; required exactly when
+            ``status`` is ``failed``.
+        failure_detail: The failed run's error detail, JSON-serialisable.
+        imputed_days: Imputed days per station id in the window.
 
     Returns:
         The persisted run, flushed so its generated id is available.
 
     Raises:
-        sqlalchemy.exc.IntegrityError: if ``status`` is not ``ok`` or ``failed``.
+        sqlalchemy.exc.IntegrityError: if ``status`` is not ``ok`` or ``failed``,
+            or ``failure_code`` is absent on a failed run or set on an ok one.
     """
     run = ForecastRun(
         id=uuid.uuid4(),
@@ -61,6 +69,11 @@ def create_forecast_run(
         window_end=window_end,
         status=status,
         inference_ms=inference_ms,
+        failure_code=failure_code,
+        failure_detail=None if failure_detail is None else dict(failure_detail),
+        imputed_days=None
+        if imputed_days is None
+        else {str(station): count for station, count in sorted(imputed_days.items())},
     )
     if generated_at is not None:
         run.generated_at = generated_at

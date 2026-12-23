@@ -250,6 +250,26 @@ def test_normalize_window_reports_no_clipping_for_in_range_values(scaler: Scaler
     assert float(result.array.mean()) == pytest.approx(0.5, abs=1e-5)
 
 
+def test_normalize_window_reports_clipped_by_feature(scaler: Scaler) -> None:
+    midpoint = (scaler.feat_min + scaler.feat_max) / 2.0
+    raw = np.tile(midpoint, (1, 30, 10, 1)).astype(np.float32)
+    raw[0, :4, 0, 5] = scaler.feat_max[5] * 2.0  # 4 CO values above the training range
+    raw[0, 0, 1, 0] = -1.0  # 1 PM2.5 value below it
+
+    result = normalize_window(raw, scaler)
+
+    assert result.clipped == 5
+    assert result.clipped_by_feature == {
+        "pm25": 1,
+        "pm10": 0,
+        "no2": 0,
+        "so2": 0,
+        "o3": 0,
+        "co": 4,
+        "aqi": 0,
+    }
+
+
 def test_normalize_window_rejects_a_wrongly_shaped_array(scaler: Scaler) -> None:
     with pytest.raises(ValueError, match="shape"):
         normalize_window(np.zeros((1, 30, 10, 3), dtype=np.float32), scaler)
@@ -301,6 +321,40 @@ def test_check_gaps_names_every_offending_station() -> None:
 
 def test_check_gaps_accepts_an_empty_count_map() -> None:
     check_gaps({}, window=WINDOW)
+
+
+def test_check_gaps_names_station_and_last_observed_day() -> None:
+    labels = {3: "dwarka_sector8 (Indirapuram, Ghaziabad - UPPCB, location 6924)"}
+
+    with pytest.raises(InsufficientDataError) as excinfo:
+        check_gaps(
+            {0: 0, 3: 4},
+            window=WINDOW,
+            station_labels=labels,
+            last_observed={0: date(2026, 12, 19), 3: date(2026, 12, 15)},
+        )
+
+    assert "dwarka_sector8" in excinfo.value.message
+    assert "2026-12-15" in excinfo.value.message
+    assert excinfo.value.detail is not None
+    assert excinfo.value.detail["stations"] == [
+        {
+            "station_id": 3,
+            "station": labels[3],
+            "imputed_days": 4,
+            "last_observed": "2026-12-15",
+        }
+    ]
+
+
+def test_check_gaps_station_never_observed_reports_null_last_observed() -> None:
+    with pytest.raises(InsufficientDataError) as excinfo:
+        check_gaps(
+            {5: 30}, window=WINDOW, station_labels={5: "lodhi_road"}, last_observed={5: None}
+        )
+
+    assert excinfo.value.detail is not None
+    assert excinfo.value.detail["stations"][0]["last_observed"] is None
 
 
 # --------------------------------------------------------------------------

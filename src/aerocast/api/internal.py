@@ -11,12 +11,20 @@ import hmac
 from datetime import date, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, status
 
 from aerocast.api.errors import UnauthorizedError, ValidationFailedError
-from aerocast.api.schemas import IngestRequest, IngestResponse, StationDayResponse
+from aerocast.api.schemas import (
+    ForecastRunResponse,
+    IngestRequest,
+    IngestResponse,
+    StationDayResponse,
+)
 from aerocast.config import Settings, get_settings
 from aerocast.core.clock import today_ist
+from aerocast.core.registry import ModelRegistry, get_registry
+from aerocast.core.training_fill import TrainingFill, get_training_fill
+from aerocast.data.forecast_job import forecast_now
 from aerocast.data.ingest import ingest_days
 
 # A default ingest re-reads this many days, so a file published late is picked up.
@@ -112,4 +120,38 @@ def ingest(
             for item in report.days_without_file
         ],
         unresolved_readings=report.unresolved_readings,
+    )
+
+
+@router.post(
+    "/forecast",
+    response_model=ForecastRunResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Run the daily forecast",
+)
+def forecast(
+    registry: Annotated[ModelRegistry, Depends(get_registry)],
+    fill: Annotated[TrainingFill, Depends(get_training_fill)],
+) -> ForecastRunResponse:
+    """Forecast from the latest 30-day window and save the run.
+
+    A refused window is still saved, as a failed run, before the error returns.
+
+    Raises:
+        InsufficientDataError: no usable window, or a station has more than 3
+            imputed days (422; the detail names it and the failed run's id).
+        InputOutOfRangeError: the input guard refused the window (422).
+        ServiceUnavailableError: the stations, model and fill table disagree (503).
+    """
+    outcome = forecast_now(registry, fill)
+    return ForecastRunResponse(
+        run_id=str(outcome.run_id),
+        status=outcome.status,
+        model_version=outcome.model_version,
+        window_start=outcome.window_start,
+        window_end=outcome.window_end,
+        target_dates=list(outcome.target_dates),
+        inference_ms=outcome.inference_ms,
+        imputed_days={str(station): count for station, count in outcome.imputed_days.items()},
+        clipped_values=outcome.clipped_values,
     )

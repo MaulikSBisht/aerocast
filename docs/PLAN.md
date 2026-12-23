@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, last subphase 4.5. PR #3 CI green through the units fix
+- **Branch:** `feat/phase-4-data-flow`, last subphase 4.6. PR #3 CI green through 4.4c
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 548 passing (1 skipped by design)
+- **Tests:** 593 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 4.6 (forecast job + R6 input guard); open question first: a station dark for more than 3 days (see the 4.6 note)
+- **Next:** 4.7 (`GET /forecast` and history, plus R7 transparency). Slot 3 (location 6924) has been dark since 2026-12-15, so every forecast is currently refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -36,8 +36,9 @@ An audit of the archive, the research repo's training code (`preprocess.py`, `bu
 | D9 | Model path | **Two tracks.** Track A serves v1 honestly now: serving copies training's preprocessing, every flaw is disclosed, and guards refuse bad inputs. Track B is an upstream spec for a v2 retrain that the user runs in the research repo. aerocast swaps to it through the manifest and parity path |
 | D10 | Serving preprocessing | **Training fidelity**, written down in `docs/specs/serving-fidelity.md` (R4). **Supersedes D2** |
 | D11 | Bad inputs | The input guard (R6) fails a forecast run rather than serving it |
-| D12 | v2 swap | Bump `models/manifest.json` and add migration `0004` with name-correct station IDs (`0003` went to 4.4b) |
+| D12 | v2 swap | Bump `models/manifest.json` and add migration `0005` with name-correct station IDs (`0003` went to 4.4b, `0004` to 4.6) |
 | D13 | Accuracy claims | Live accuracy is reported only next to a persistence baseline, scored on non-imputed observed days |
+| D14 | Dark station (user, 2026-12-23) | A station with more than 3 imputed days refuses the whole run, naming the station and its last observed day, saved as a failed run. Serving a dark station from the training fill would be a separate, explicit mode, not built now |
 
 ### R-steps
 
@@ -256,7 +257,7 @@ Done when: tests green and `validate` green
 ### Phase 4.4: Ingestion service
 **Amended (2026-12-20, user decision):** gap filling runs **at window build**, not at ingest. `observations` stores only observed daily values (null when missing); the forecast job fills the 30-day window plus 3 days of lookback with a pure function and the R5 table, so a late file can never leave a stale fill behind. 4.4 is split:
 - **4.4a** pure functions: `core/daily.py` (hour-start grouping, hourly bounds, ≥4-hour daily mean) and `core/gapfill.py` (training's short-gap rule, then the table).
-- **4.4b** migration `0003` drops `observations.imputed` and the repository's imputed count; spec §4 and the gap check move to the window build. (v2's station-ID migration, D12, becomes `0004`.)
+- **4.4b** migration `0003` drops `observations.imputed` and the repository's imputed count; spec §4 and the gap check move to the window build. (v2's station-ID migration, D12, becomes `0005`; 4.6 took `0004`.)
 - **4.4c** `data/ingest.py`: fetch, resolve units, daily means, observed AQI, idempotent upsert; integration tests with respx and testcontainers.
 
 **4.4a Done (2026-12-20, b548729):** `core/daily.py` and `core/gapfill.py`, 22 new tests. The short-gap expectations come from pandas 3.1.2 running training's exact call; a fuzz run of 2,000 random gappy series (scratchpad venv, not in the repo) matched pandas on every value. 504 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
@@ -310,11 +311,11 @@ Tests (written first):
 Verification: `make run`, then `curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8000/internal/ingest -d '{"start_date":…,"end_date":…}'` against the real archive backfills 40 days, and the row counts match in psql.
 Done when: tests green, the real backfill has run, and `validate` green
 
-**Done (2026-12-22, this commit):** `api/internal.py`: `require_internal_token` (one router-level `Depends`, `Bearer` scheme, `hmac.compare_digest`, 401 envelope, token never logged), pure `resolve_range` (no body → the 7 days ending `today_ist - INGEST_LAG_DAYS`; end only → 6 days before; start only → ends at the lag; end today or later → 422), and a plain-`def` `POST /internal/ingest` returning `IngestResponse`. `core/clock.py` `today_ist`, injected as a dependency so tests pin the date. `data/ingest.py` `ingest_days` owns the HTTP client and `session_scope`, so `api/` never touches SQLAlchemy. Settings `INGEST_LAG_DAYS` (4) and `INGEST_MAX_DAYS` (92) in `config.py` and `.env.example`; spec §5, §8 and the risks row no longer mention imputed rows. Shared test pieces: `api_client` in `tests/integration/conftest.py`, archive fakes in `tests/integration/archive_helpers.py` (moved out of `test_ingest.py`, no assertion changed). 29 new tests. Deviation: `make run` could not import `aerocast` (the package is never installed; only pytest and Alembic add `src` to the path), so the Makefile and `make.ps1` now pass uvicorn `--app-dir src`. Real backfill through the route (uvicorn on a throwaway `postgres:16-alpine`, throwaway token): no token → 401, `end_date` today → 422; 2026-11-09 to 12-18 → 200 in 182 s, `rows_upserted` 396, 0 unresolved readings, `days_without_file` slot 3 on 12-16/17/18 and slot 9 on 12-08; psql per-station counts (40 ×8, 37, 39) match exactly. 548 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
+**Done (2026-12-22, 6af00ee):** `api/internal.py`: `require_internal_token` (one router-level `Depends`, `Bearer` scheme, `hmac.compare_digest`, 401 envelope, token never logged), pure `resolve_range` (no body → the 7 days ending `today_ist - INGEST_LAG_DAYS`; end only → 6 days before; start only → ends at the lag; end today or later → 422), and a plain-`def` `POST /internal/ingest` returning `IngestResponse`. `core/clock.py` `today_ist`, injected as a dependency so tests pin the date. `data/ingest.py` `ingest_days` owns the HTTP client and `session_scope`, so `api/` never touches SQLAlchemy. Settings `INGEST_LAG_DAYS` (4) and `INGEST_MAX_DAYS` (92) in `config.py` and `.env.example`; spec §5, §8 and the risks row no longer mention imputed rows. Shared test pieces: `api_client` in `tests/integration/conftest.py`, archive fakes in `tests/integration/archive_helpers.py` (moved out of `test_ingest.py`, no assertion changed). 29 new tests. Deviation: `make run` could not import `aerocast` (the package is never installed; only pytest and Alembic add `src` to the path), so the Makefile and `make.ps1` now pass uvicorn `--app-dir src`. Real backfill through the route (uvicorn on a throwaway `postgres:16-alpine`, throwaway token): no token → 401, `end_date` today → 422; 2026-11-09 to 12-18 → 200 in 182 s, `rows_upserted` 396, 0 unresolved readings, `days_without_file` slot 3 on 12-16/17/18 and slot 9 on 12-08; psql per-station counts (40 ×8, 37, 39) match exactly. 548 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
 
 ### Phase 4.6: Forecast job + `POST /internal/forecast`
 **Amended (audit 2026-12-19, D11):** R6's input guard runs before inference. A failure persists a failed run and returns 422 `input_out_of_range`.
-**Note (2026-12-22, from the 4.4c real check):** location 6924 (slot 3) published nothing after 2026-12-15 while the other nine reached 12-18. One station dark for more than 3 days trips the >3-of-30 refusal for the whole run, since the model needs all 10 slots. 4.6 must report which station caused an `insufficient_data` failure; whether to serve with that slot filled from the table is a design question for the user, not decided here.
+**Note (2026-12-22, from the 4.4c real check):** location 6924 (slot 3) published nothing after 2026-12-15 while the other nine reached 12-18. One station dark for more than 3 days trips the >3-of-30 refusal for the whole run, since the model needs all 10 slots. 4.6 must report which station caused an `insufficient_data` failure. **Resolved 2026-12-23 (D14):** refuse and name the station; no serving from the table.
 Goal: Build the latest 30-day window from the database, run inference, and save a `forecast_run` with 70 `forecasts` rows. When the data isn't good enough, record a failed run instead. The window is anchored on the latest ingested day (D6), and the docstring says so.
 Depends on: 4.5
 Files: `src/aerocast/core/forecast_job.py`, `src/aerocast/api/internal.py`, `src/aerocast/api/schemas.py`, `tests/integration/test_forecast_job.py`
@@ -328,6 +329,8 @@ Tests (written first):
 
 Verification: on the local stack after 4.5, `curl POST /internal/forecast` returns 201, and `SELECT count(*) FROM forecasts WHERE run_id=…` returns 70.
 Done when: tests green, a real forecast is saved, and `validate` green
+
+**Done (2026-12-23, this commit):** migration `0004` (`c8f2a61d0e47`) adds `forecast_runs.failure_code`, `failure_detail` and `imputed_days`, with a check that a run is failed exactly when it has a failure code. `core/window.py`: `choose_window_end` and `build_window` (3 lookback days, `fill_series` with the training fill table, CO from the table except at Wazirpur, AQI recomputed on filled values, imputed days and last observed day per station). `core/guards.py` (R6): `check_scale` (observed over training's seasonal mean outside 0.1-10) and `check_clipping` (more than 10% of a feature clipped), both `InputOutOfRangeError` (422 `input_out_of_range`); `NormalizedWindow` gains `clipped_by_feature`. `check_gaps` names each offending station by slot, archive station and location, with its last observed day (D14). `data/forecast_job.py`: `run_forecast_job` and `forecast_now`, which commits a failed run before raising. `POST /internal/forecast` returns 201 `ForecastRunResponse`. Deviations: (1) the job lives in `data/`, beside `ingest.py`, not `core/`, since it orchestrates repositories; (2) the window ends on the latest date a majority of stations have data for, not simply the latest ingested day, so one dark station cannot freeze the window; (3) migration `0004` was not in the original plan (D11 needs a stored reason, R7 needs imputed counts), so v2's migration moves to `0005`; (4) `test_migration_0003_downgrade_restores_imputed_false` now downgrades to 0003's parent revision instead of `-1`, and the repository tests' `_create_run` helper passes a failure code for failed runs; no assertion changed; (5) `core/features.py` is 303 lines, past the ~300 split signal but under the 350 cap. 45 new tests. Real run on the real model (uvicorn, throwaway `postgres:16-alpine`, throwaway token): ingest 2026-11-16 to 12-18 (326 rows), then `POST /internal/forecast` → 201, window 11-19 to 12-18, imputed days slot 3: 3 and slot 9: 1, 0 clipped values, guard passed, 70 rows in psql, predicted AQI 193-246; then ingest 12-19 (slot 3 still dark) and forecast → 422 `insufficient_data` naming "dwarka_sector8 (Indirapuram, Ghaziabad - UPPCB, location 6924): 4 imputed days, last observed 2026-12-15", and a `failed` row with `failure_code` in psql. 593 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
 
 ### Phase 4.7: `GET /forecast` and `GET /forecast/history`
 **Amended (audit 2026-12-19):** R7's transparency fields go into the response schemas and `/model-info`.

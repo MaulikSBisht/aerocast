@@ -79,7 +79,9 @@ the window is treated as training treated it.
 
 A station-day is imputed if any of pm25, pm10, no2, so2 or o3, or CO at Wazirpur, was filled
 by §6a or §6b. The existing rule stands: more than 3 imputed days of 30 for any station
-refuses the forecast (spec §6).
+refuses the forecast (spec §6). The refusal names each offending station by slot, archive
+station and location ID, with its last observed day, and is saved as a failed run (D14).
+A dark station is never served from the table instead.
 
 ## 8. AQI
 
@@ -95,6 +97,22 @@ values of §6:
 
 This is a CPCB-style index from daily means, not the official CPCB AQI, and it is labelled
 `aqi_method: "cpcb_style_daily_mean"` in responses.
+
+## 9. Input guard (R6, D11)
+
+Not from training: these checks catch data in the wrong units, which the gap rule cannot.
+
+- **Scale.** For each station and each of pm25, pm10, no2, so2 and o3, plus CO at Wazirpur
+  (the only observed CO the model reads, §5), the mean of the window's **observed** days is
+  divided by the mean of the §6b table for the same station, pollutant and days. A ratio
+  below 0.1 or above 10 refuses the run. Unit errors are factors of about 1000 (F1: CO in
+  µg/m³ read as mg/m³), so they land far outside the band, while real departures from the
+  season (a smoggy week at three times the usual level) stay inside it. A station-pollutant
+  with no observed day is left to §7.
+- **Clipping.** No feature may have more than 10% of its window values clipped to the
+  training range by normalisation.
+
+Either failure is saved as a failed run with code `input_out_of_range` and returns 422.
 
 ## What this copies on purpose
 

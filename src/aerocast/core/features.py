@@ -11,7 +11,7 @@ downstream can tell it apart from a good one.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 import numpy as np
@@ -49,6 +49,7 @@ class NormalizedWindow:
 
     array: npt.NDArray[np.float32]
     clipped: int
+    clipped_by_feature: dict[str, int] = field(default_factory=dict)
 
 
 def window_bounds(window_end: date, *, window: int) -> tuple[date, date]:
@@ -201,33 +202,58 @@ def validate_raw_window(
 
 
 def check_gaps(
-    counts: Mapping[int, int], *, max_imputed_days: int = MAX_IMPUTED_DAYS, window: int
+    counts: Mapping[int, int],
+    *,
+    max_imputed_days: int = MAX_IMPUTED_DAYS,
+    window: int,
+    station_labels: Mapping[int, str] | None = None,
+    last_observed: Mapping[int, date | None] | None = None,
 ) -> None:
     """Refuse a window with too many imputed days.
 
     Applied per station: each station's series is its own input channel, so a
-    single badly covered station is enough to spoil the forecast.
+    single badly covered station is enough to spoil the forecast (D14).
 
     Args:
         counts: Imputed-day count per station.
         max_imputed_days: Largest acceptable count.
         window: Window length, reported in the error.
+        station_labels: Readable name per station, used to name offenders.
+        last_observed: Latest observed day per station, reported for offenders.
 
     Raises:
         InsufficientDataError: if any station exceeds the threshold.
     """
     offenders = {station: count for station, count in counts.items() if count > max_imputed_days}
-    if offenders:
-        worst = max(offenders.values())
-        raise InsufficientDataError(
-            f"{len(offenders)} station(s) have more than {max_imputed_days} imputed days "
-            f"in the {window}-day window; worst is {worst}",
-            detail={
-                "max_imputed_days": max_imputed_days,
-                "window": window,
-                "imputed_by_station": {str(k): v for k, v in sorted(offenders.items())},
-            },
-        )
+    if not offenders:
+        return
+
+    labels = station_labels or {}
+    seen = last_observed or {}
+    stations = [
+        {
+            "station_id": station,
+            "station": labels.get(station, str(station)),
+            "imputed_days": count,
+            "last_observed": None if (day := seen.get(station)) is None else day.isoformat(),
+        }
+        for station, count in sorted(offenders.items())
+    ]
+    named = "; ".join(
+        f"station {item['station_id']} {item['station']}: {item['imputed_days']} imputed days, "
+        f"last observed {item['last_observed'] or 'never'}"
+        for item in stations
+    )
+    raise InsufficientDataError(
+        f"{len(offenders)} station(s) have more than {max_imputed_days} imputed days "
+        f"in the {window}-day window ({named})",
+        detail={
+            "max_imputed_days": max_imputed_days,
+            "window": window,
+            "imputed_by_station": {str(k): v for k, v in sorted(offenders.items())},
+            "stations": stations,
+        },
+    )
 
 
 def normalize_window(raw: npt.NDArray[np.floating], scaler: Scaler) -> NormalizedWindow:
@@ -242,7 +268,8 @@ def normalize_window(raw: npt.NDArray[np.floating], scaler: Scaler) -> Normalize
         scaler: The scaler published with the model.
 
     Returns:
-        The normalised window and the number of clipped values.
+        The normalised window, the number of clipped values, and that number
+        per feature.
 
     Raises:
         ValueError: if the feature axis does not match the scaler.
@@ -256,7 +283,12 @@ def normalize_window(raw: npt.NDArray[np.floating], scaler: Scaler) -> Normalize
     span = (scaler.feat_max - scaler.feat_min).astype(np.float32)
     scaled = (raw.astype(np.float32) - scaler.feat_min) / span
 
-    clipped = int(np.count_nonzero((scaled < 0.0) | (scaled > 1.0)))
+    outside = (scaled < 0.0) | (scaled > 1.0)
+    clipped = int(np.count_nonzero(outside))
+    per_feature = np.count_nonzero(outside.reshape(-1, n_features), axis=0)
+    clipped_by_feature = {
+        feature: int(count) for feature, count in zip(scaler.features, per_feature, strict=True)
+    }
     if clipped:
         _logger.warning(
             "window_values_clipped",
@@ -264,4 +296,8 @@ def normalize_window(raw: npt.NDArray[np.floating], scaler: Scaler) -> Normalize
             total=int(scaled.size),
         )
 
-    return NormalizedWindow(array=np.clip(scaled, 0.0, 1.0).astype(np.float32), clipped=clipped)
+    return NormalizedWindow(
+        array=np.clip(scaled, 0.0, 1.0).astype(np.float32),
+        clipped=clipped,
+        clipped_by_feature=clipped_by_feature,
+    )

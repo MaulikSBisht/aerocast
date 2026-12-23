@@ -137,7 +137,10 @@ forecast_runs(
   generated_at TIMESTAMPTZ,
   window_start DATE, window_end DATE,
   inference_ms REAL,
-  status TEXT          -- ok | failed
+  status TEXT,         -- ok | failed
+  failure_code TEXT,   -- set exactly when failed: insufficient_data | input_out_of_range
+  failure_detail JSONB, -- the error detail; names the offending station
+  imputed_days JSONB   -- imputed days per station id in the window
 )
 
 forecasts(
@@ -195,7 +198,7 @@ The archive is published late. Day D's file appears at about 00:00 IST on D+4, r
 
 - `/internal/ingest` with no range given re-ingests the 7 days ending `today_ist - INGEST_LAG_DAYS` (default 4). That way a file that turns up late is picked up on a later run and replaces the earlier row. An `end_date` of today or later is rejected with 422, and so is a range wider than `INGEST_MAX_DAYS` (default 92).
 - Ingest stores observed values only; a day without a file gets no row. Gaps are filled when the forecast window is built (`docs/specs/serving-fidelity.md` §6), never past the latest day that has real data.
-- The forecast window ends on the latest ingested day, so it's anchored on the data. Its 7 target dates run from T-3 to T+3, and they're always returned explicitly. The effective lead time is about 3 to 4 days ahead. Nothing is imputed to close the gap.
+- The forecast window ends on the latest day that a majority of stations have data for, so it's anchored on the data; one station publishing early can't pull it ahead, and one dark station can't hold it back (its gap grows until the run is refused, D14). Its 7 target dates run from T-3 to T+3, and they're always returned explicitly. The effective lead time is about 3 to 4 days ahead. Nothing is imputed to close the gap.
 
 ### Transparency
 
@@ -218,7 +221,7 @@ Results persist to `drift_runs` and set the Prometheus gauges `aerocast_drift_ps
 
 The baseline is computed once from the training split and versioned with the model. If the model version changes, the baseline changes with it.
 
-**Input guard.** Before inference, the 30-day raw window is checked against physical plausibility bands per pollutant, with floors as well as ceilings, and against the share of values clipped to the training range. A window that fails is not forecast: the run is stored as failed with its reason. This catches unit errors that drift statistics can't, because v1's training distribution for CO is itself unreliable (§15). A 7-day z-check supplements the 30-day one.
+**Input guard.** Before inference, each station-pollutant's observed level in the 30-day window is compared with training's seasonal level for the same days (a ratio outside 0.1-10 fails), and no feature may have more than 10% of its values clipped to the training range (`serving-fidelity.md` §9). A window that fails is not forecast: the run is stored as failed with its reason. This catches unit errors that drift statistics can't, because v1's training distribution for CO is itself unreliable (§15). A 7-day z-check supplements the 30-day one.
 
 ---
 
