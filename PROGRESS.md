@@ -89,3 +89,4 @@ Verified 15 Dec 2026:
 - 23 Dec 2026: 5.5 done: per-IP fixed-window rate limit on /predict (429 rate_limited with Retry-After, fails open without Redis), CLIENT_IP_HEADER trusted only when set. Real: 5 allowed then 429. 689 tests. Next: Phase 5 gate.
 - 23 Dec 2026: Phase 5 gate passed on a real stack: cache hit 4 / miss 1 after 5 reads, new run invalidates, gauges match psql and survive a restart, /predict 429 past the limit. 689 tests. Next: merge PR #4, then Phase 6 (drift).
 - 24 Dec 2026: PR #4 merged (Phase 5). Phase 6 planned with two user decisions (migration 0005 stores z-scores and reasons; CO drift on observed CO at all stations). 6.1 done: PSI, 9 tests; the real baseline scores 0.0 against itself. 698 tests. Next: 6.2.
+- 24 Dec 2026: 6.2 done: one-sample KS against the histogram CDF and the Kolmogorov p-value (numpy, no scipy). Samples from the real baseline give null-like p-values. 708 tests. Next: 6.3.

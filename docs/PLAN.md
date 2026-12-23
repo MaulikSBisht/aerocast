@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-6-drift`, last subphase 6.1
+- **Branch:** `feat/phase-6-drift`, last subphase 6.2. PR #5 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`)
-- **Tests:** 698 passing (1 skipped by design)
+- **Tests:** 708 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 6.2 (KS against the histogram CDF). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 6.3 (breach decision and baseline loading). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -503,7 +503,7 @@ Tests (written first):
 Verification: `pytest -v` green, with the hand calculations shown in the test docstrings.
 Done when: tests green and `validate` green
 
-**Done (2026-12-24, this commit):** `monitor/drift.py` `psi(values, *, bin_edges, frequencies, epsilon=PSI_EPSILON)`: values clipped into the edges and binned with the last bin closed, both shares floored at `1e-4`, `ValueError` for an empty sample or a malformed histogram (edge count, non-increasing edges, negative share). 9 tests in `tests/unit/test_drift_psi.py`, hand calculations in the docstrings (the three-bin case is 0.549775). Real check: a sample rebuilt from each of the real baseline's 7 histograms (465,000 values, at bin centres) scores PSI 0.0 against itself, as the artifact's note says the train split does.
+**Done (2026-12-24, 28c8774):** `monitor/drift.py` `psi(values, *, bin_edges, frequencies, epsilon=PSI_EPSILON)`: values clipped into the edges and binned with the last bin closed, both shares floored at `1e-4`, `ValueError` for an empty sample or a malformed histogram (edge count, non-increasing edges, negative share). 9 tests in `tests/unit/test_drift_psi.py`, hand calculations in the docstrings (the three-bin case is 0.549775). Real check: a sample rebuilt from each of the real baseline's 7 histograms (465,000 values, at bin centres) scores PSI 0.0 against itself, as the artifact's note says the train split does.
 
 ### Phase 6.2: KS against the histogram CDF + Kolmogorov p-value
 Goal: A one-sample KS statistic against the piecewise-linear CDF rebuilt from the histogram (decision D4), plus the asymptotic p-value.
@@ -518,6 +518,8 @@ Tests (written first):
 
 Verification: `pytest -v` green.
 Done when: tests green and `validate` green
+
+**Done (2026-12-24, this commit):** `histogram_cdf` (piecewise linear through `np.interp`, shares normalised, 0 below the first edge and 1 above the last), `ks_statistic` (`max(D+, D-)` over the sorted sample) and `kolmogorov_pvalue(d, n)` (`Q(sqrt(n) d)`: the alternating series for lambda >= 1.18, the theta-function form below it where the alternating one converges badly; numpy only, clamped to [0, 1]). 10 tests in `tests/unit/test_drift_ks.py`, including continuity across the switch (both forms agree to 8 decimals at 0.8 to 1.4). Real check: samples drawn from each of the real baseline's 7 histograms (uniform within bins, the D4 model) at n = 300 and 5000 gave D from 0.012 to 0.074 and p-values spread over (0.013, 0.81), as a null test should; 2 of 14 fell under 0.05, which is why KS stays information only (D3).
 
 ### Phase 6.3: z-score, volume rule, breach decision, baseline loading
 **Amended (audit 2026-12-19, F7):** besides D3, a 7-day window z-check and the guard metrics feed `drift_breached`. Test: `test_drift_short_window_catches_scale_shift`.
