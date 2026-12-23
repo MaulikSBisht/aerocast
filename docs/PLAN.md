@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-4-data-flow`, **Phase 4 complete** (4.7 and the phase gate). PR #3 CI green through 4.5
-- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) retargeted to main, open
-- **Tests:** 625 passing (1 skipped by design)
+- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.1
+- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
+- **Tests:** 645 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** merge PR #3 (Phase 4), then Phase 5 (cache and metrics) on `feat/phase-5-cache-metrics`. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 5.2 (HTTP request metrics in the middleware). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -370,6 +370,16 @@ Done when: tests green, all four Phase 4 acceptance tests green, and the phase g
 
 **Spec gate:** cache hit ratio visible in `/metrics`.
 
+**Refined 2026-12-23, before starting (against `5ce9d10`):**
+1. Each acceptance test arrives with the subphase that makes it pass, written before that subphase's code, so no commit carries a failing test.
+2. 5.3's job file is `data/forecast_job.py` (it moved there in 4.6).
+3. The inference histogram is observed inside `run_inference`, which `/predict` and the forecast job share.
+4. Cache key `forecast:{run_id}:{station|all}:{date|all}`; the spec's key gains the date filter.
+5. The cache stores the read (`LatestForecast`), not the response, so `lead_days` is computed per request and stays right across IST midnight.
+6. `aerocast_input_guard_failures_total{reason}` is labelled with the run's failure code (`insufficient_data`, `input_out_of_range`).
+7. `aerocast_forecast_lead_days` is the latest successful run's furthest lead day, `(data_through + 7) - today_ist`, computed on each scrape, so it falls when runs stop; NaN before any run.
+8. 5.3 adds `data/freshness.py` (startup seed) and a `latest_ingested_at` repository reader; 5.5's dependency lives in `api/dependencies.py`.
+
 **Phase acceptance tests** (`tests/integration/test_phase5_acceptance.py`, using fakeredis):
 - `test_phase5_repeated_forecast_reads_move_hit_counter_in_metrics`: 5 reads, `/metrics` shows hit=4 and miss=1.
 - `test_phase5_new_run_structurally_invalidates_cache`: a new run means the next read is a miss and returns the new `run_id`.
@@ -388,6 +398,8 @@ Tests (written first):
 
 Verification: `curl localhost:8000/metrics` lists every name.
 Done when: tests green and `validate` green
+
+**Done (2026-12-23, this commit):** `monitor/metrics.py` defines all 13 series on the default registry (spec §7's eight, the three drift gauges, `unit_unresolved_total`, `input_guard_failures_total`, `forecast_lead_days`), with `set_model_info` (keeps one series), `set_latest_data_through`, `forecast_lead_days` (scrape-time) and `render`. `GET /metrics` in `routes.py`; the lifespan sets `aerocast_model_info` when the bundle loads. Deviation: `disable_created_metrics()`, so no `*_created` series count against the Grafana Cloud free tier's series limit (`type: ignore[no-untyped-call]`, the library leaves it unannotated). 20 new tests, including `test_phase5_metrics_exposes_every_spec_section7_name`. Real check: uvicorn with the real model, `curl /metrics` → 200 `text/plain; version=1.0.0`, 13 `# HELP aerocast_*` lines, `aerocast_model_info{checksum="bc6f20f4…",version="1.0.0"} 1.0` matching `/model-info`, `aerocast_forecast_lead_days NaN` (no run yet).
 
 ### Phase 5.2: HTTP request metrics in middleware
 Goal: Request count and latency per route template, with label cardinality kept bounded.

@@ -206,7 +206,7 @@ Every `/forecast` item names its true source: `station: {id, slot, source_name, 
 
 ### Caching
 
-`GET /forecast` caches on key `forecast:{latest_run_id}:{station|all}` with a 6-hour TTL. Cache is invalidated by the daily forecast job writing a new `run_id`, so stale reads are structurally impossible rather than TTL-dependent.
+`GET /forecast` caches on key `forecast:{latest_run_id}:{station|all}:{date|all}` with a 6-hour TTL. It caches the stored read, not the response, so `lead_days` is computed per request. Cache is invalidated by the daily forecast job writing a new `run_id`, so stale reads are structurally impossible rather than TTL-dependent.
 
 ---
 
@@ -237,6 +237,8 @@ The baseline is computed once from the training split and versioned with the mod
 - `aerocast_forecast_last_success_timestamp`
 - `aerocast_model_info{version,checksum}` — gauge fixed at 1
 - `aerocast_drift_psi{feature}`
+
+Added by the 2026-12-19 audit: `aerocast_drift_breached{feature}`, `aerocast_drift_z{feature}`, `aerocast_unit_unresolved_total{pollutant}`, `aerocast_input_guard_failures_total{reason}` and `aerocast_forecast_lead_days` (the latest run's furthest target date minus today, computed on each scrape). No `*_created` series are exported.
 
 **Logging:** structlog, JSON to stdout, every line carrying `request_id`, `path`, `status`, `duration_ms`. No print statements anywhere.
 

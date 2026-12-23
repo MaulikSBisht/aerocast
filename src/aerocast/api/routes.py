@@ -11,7 +11,7 @@ from http import HTTPStatus
 
 import numpy as np
 from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from aerocast import __version__
 from aerocast.api.schemas import (
@@ -32,6 +32,7 @@ from aerocast.core.known_limitations import get_known_limitations
 from aerocast.core.registry import get_registry, model_is_loaded
 from aerocast.data.cache import cache_is_reachable
 from aerocast.data.repositories import database_is_reachable
+from aerocast.monitor.metrics import render
 
 router = APIRouter(tags=["public"])
 
@@ -163,3 +164,14 @@ async def predict(request: PredictRequest) -> PredictResponse:
             for station in result.stations
         ],
     )
+
+
+@router.get("/metrics", summary="Prometheus metrics", response_class=Response)
+def metrics() -> Response:
+    """Expose every metric in the Prometheus text format (spec §7).
+
+    Returns:
+        The exposition, with Prometheus's content type.
+    """
+    body, content_type = render()
+    return Response(content=body, media_type=content_type)
