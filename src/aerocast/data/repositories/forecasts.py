@@ -175,6 +175,41 @@ def list_forecast_history(
     return list(session.scalars(statement).all())
 
 
+def list_forecast_history_with_runs(
+    session: Session,
+    start: date,
+    end: date,
+    *,
+    station_id: int | None = None,
+) -> list[tuple[Forecast, ForecastRun]]:
+    """Return predictions for a range of target dates, each with its run.
+
+    No dedupe: a target date predicted by several runs appears once per run, so
+    a caller can score every lead time.
+
+    Args:
+        session: An open session.
+        start: First target date to include.
+        end: Last target date to include.
+        station_id: Restrict to one station when given.
+
+    Returns:
+        ``(forecast, run)`` pairs, ordered by target date, station, then the
+        run's generation time.
+    """
+    statement = (
+        select(Forecast, ForecastRun)
+        .join(ForecastRun, Forecast.run_id == ForecastRun.id)
+        .where(Forecast.target_date.between(start, end))
+    )
+    if station_id is not None:
+        statement = statement.where(Forecast.station_id == station_id)
+    statement = statement.order_by(
+        Forecast.target_date, Forecast.station_id, ForecastRun.generated_at
+    )
+    return [(forecast, run) for forecast, run in session.execute(statement).all()]
+
+
 def delete_forecast_run(session: Session, run_id: uuid.UUID) -> int:
     """Delete a run and, by cascade, its predictions.
 

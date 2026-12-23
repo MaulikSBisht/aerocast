@@ -202,7 +202,7 @@ The archive is published late. Day D's file appears at about 00:00 IST on D+4, r
 
 ### Transparency
 
-Every `/forecast` item names its true source: `station: {slot, source_name, source_location_id, latitude, longitude}`, plus `lead_days` (target date minus today in IST) and `imputed_inputs` (filled days in its input window). The response carries `data_through` (window end) and `aqi_method: "cpcb_style_daily_mean"`. `/model-info` lists `known_limitations` (§15).
+Every `/forecast` item names its true source: `station: {id, slot, source_name, source_location_id, latitude, longitude}`, plus `lead_days` (target date minus today in IST), `imputed_inputs` (filled days in its input window) and `co_source` (`observed` at Wazirpur, `training_fill` elsewhere). The response carries `data_through` (window end) and `aqi_method: "cpcb_style_daily_mean"`. `/forecast/history` returns one item per run, station and target date, with no dedupe, carrying `lead_days_at_generation` and `observed_aqi` (built from observed daily means only; null when the day has no observation), so live accuracy can be scored per lead day (D13). `/model-info` lists `known_limitations` from `src/aerocast/core/known_limitations.json`, which ships in the image; a test keeps its titles in step with §15.
 
 ### Caching
 

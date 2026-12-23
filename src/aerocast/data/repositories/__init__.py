@@ -19,6 +19,7 @@ from aerocast.data.repositories.forecasts import (
     insert_forecasts,
     latest_successful_run,
     list_forecast_history,
+    list_forecast_history_with_runs,
     list_forecasts_for_run,
 )
 from aerocast.data.repositories.health import check_connection, database_is_reachable
@@ -27,6 +28,7 @@ from aerocast.data.repositories.observations import (
     ObservationRecord,
     latest_observation_date,
     list_observations_between,
+    observed_aqi_between,
     upsert_observations,
 )
 from aerocast.data.repositories.stations import (
@@ -53,9 +55,11 @@ __all__ = [
     "latest_observation_date",
     "latest_successful_run",
     "list_forecast_history",
+    "list_forecast_history_with_runs",
     "list_forecasts_for_run",
     "list_observations_between",
     "list_stations",
+    "observed_aqi_between",
     "upsert_observations",
     "upsert_stations",
 ]

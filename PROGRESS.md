@@ -80,3 +80,4 @@ Verified 15 Dec 2026:
 - 22 Dec 2026: 4.4c done: ingest service (archive files → observed daily rows, idempotent upsert). Real 3-day ingest: 27 rows, location 6924 dark since 15 Dec. 519 tests. Next: 4.5.
 - 22 Dec 2026: 4.5 done: POST /internal/ingest with bearer auth, lag/max-range settings. Real 40-day backfill through the route: 396 rows, psql counts match. make run fixed (--app-dir src). 548 tests. Next: 4.6, after the dark-station question.
 - 23 Dec 2026: 4.6 done: forecast job (training gap fill, R6 guard, D14 dark-station refusal), migration 0004, POST /internal/forecast. Real model: 201 with 70 rows on the 12-18 window; 422 naming slot 3 once it passed 3 dark days. 593 tests. Next: 4.7.
+- 23 Dec 2026: 4.7 done: GET /forecast and /forecast/history with R7 transparency, /model-info known_limitations, Phase 4 acceptance tests. Phase 4 gate passed on real data (70 points served). 625 tests. Next: merge PR #3, then Phase 5.

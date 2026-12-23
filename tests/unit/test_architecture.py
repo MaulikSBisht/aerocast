@@ -45,6 +45,9 @@ EXPECTED_PUBLIC_NAMES = {
     "delete_forecast_run",
     "insert_drift_results",
     "latest_drift_results",
+    # Added in 4.7 for GET /forecast/history (PLAN.md review notes).
+    "list_forecast_history_with_runs",
+    "observed_aqi_between",
 }
 
 

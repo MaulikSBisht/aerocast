@@ -108,4 +108,4 @@ The v1 contract stays: `aqi_model.onnx` (inputs `x` [1, 30, N, 7] and `A0` [N, N
 3. Replace `core/training_fill.json` with the release's table; drop the CO exception
    (serving-fidelity §5) since v2 learned real CO.
 4. The `parity-real` CI job must pass against the new artifact.
-5. Remove the limitations v2 fixes from spec §15, the README and `known_limitations.json`.
+5. Remove the limitations v2 fixes from spec §15, the README and `src/aerocast/core/known_limitations.json`.

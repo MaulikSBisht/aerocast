@@ -13,6 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, status
 
+from aerocast.api.dependencies import today_ist_dependency
 from aerocast.api.errors import UnauthorizedError, ValidationFailedError
 from aerocast.api.schemas import (
     ForecastRunResponse,
@@ -21,7 +22,6 @@ from aerocast.api.schemas import (
     StationDayResponse,
 )
 from aerocast.config import Settings, get_settings
-from aerocast.core.clock import today_ist
 from aerocast.core.registry import ModelRegistry, get_registry
 from aerocast.core.training_fill import TrainingFill, get_training_fill
 from aerocast.data.forecast_job import forecast_now
@@ -46,11 +46,6 @@ def require_internal_token(authorization: Annotated[str | None, Header()] = None
         raise UnauthorizedError("a bearer token is required")
     if not hmac.compare_digest(token.strip().encode("utf-8"), expected.encode("utf-8")):
         raise UnauthorizedError("the bearer token is not valid")
-
-
-def today_ist_dependency() -> date:
-    """Today's IST date, as a dependency tests can override."""
-    return today_ist()
 
 
 def resolve_range(

@@ -33,6 +33,11 @@ OBSERVED_CO_SLOT = "wazirpur"
 CoSource = Literal["observed", "training_fill"]
 
 
+def co_source_for(slot: str) -> CoSource:
+    """Return where a slot's CO input comes from (serving-fidelity §5)."""
+    return "observed" if slot == OBSERVED_CO_SLOT else "training_fill"
+
+
 @dataclass(frozen=True)
 class BuiltWindow:
     """A complete raw window and what had to be filled to make it."""
@@ -115,7 +120,7 @@ def build_window(
         filled_any = [False] * window
         series: dict[str, Sequence[float]] = {}
 
-        co_source[station] = "observed" if slot == OBSERVED_CO_SLOT else "training_fill"
+        co_source[station] = co_source_for(slot)
         for feature in (*AQI_INPUTS, "co"):
             if feature == "co" and co_source[station] == "training_fill":
                 series[feature] = [fill.value(slot, "co", day) for day in days[LOOKBACK_DAYS:]]

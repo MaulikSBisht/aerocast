@@ -517,3 +517,84 @@ def test_create_forecast_run_stores_imputed_days(session: Session) -> None:
     assert stored is not None
     assert stored.imputed_days == {"0": 1, "3": 3}
     assert stored.failure_code is None
+
+
+def test_list_forecast_history_with_runs_pairs_each_row_with_its_run(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    day = date(2026, 9, 2)
+    older = _create_run(session, generated_at=datetime(2026, 8, 30, tzinfo=UTC))
+    newer = _create_run(session, generated_at=datetime(2026, 8, 31, tzinfo=UTC))
+    for run, value in ((older, 10.0), (newer, 20.0)):
+        repo.insert_forecasts(
+            session,
+            run.id,
+            [ForecastRecord(station_id=0, target_date=day, predicted_aqi=value, aqi_band="Good")],
+        )
+
+    pairs = repo.list_forecast_history_with_runs(session, day, day)
+
+    # No dedupe: every run's prediction for the date, oldest run first.
+    assert [(forecast.predicted_aqi, run.id) for forecast, run in pairs] == [
+        (10.0, older.id),
+        (20.0, newer.id),
+    ]
+
+
+def test_list_forecast_history_with_runs_filters_station_and_dates(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    run = _create_run(session)
+    repo.insert_forecasts(
+        session,
+        run.id,
+        [
+            ForecastRecord(
+                station_id=station,
+                target_date=date(2026, 9, day),
+                predicted_aqi=1.0,
+                aqi_band="Good",
+            )
+            for station in range(3)
+            for day in (1, 2, 3)
+        ],
+    )
+
+    pairs = repo.list_forecast_history_with_runs(
+        session, date(2026, 9, 2), date(2026, 9, 3), station_id=1
+    )
+
+    assert [(f.station_id, f.target_date.day) for f, _ in pairs] == [(1, 2), (1, 3)]
+
+
+def test_observed_aqi_between_maps_station_days_including_null(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    repo.upsert_observations(
+        session,
+        [
+            ObservationRecord(station_id=0, obs_date=date(2026, 9, 1), aqi=150.0),
+            ObservationRecord(station_id=1, obs_date=date(2026, 9, 1), aqi=None),
+            ObservationRecord(station_id=0, obs_date=date(2026, 9, 9), aqi=90.0),
+        ],
+    )
+
+    observed = repo.observed_aqi_between(session, date(2026, 9, 1), date(2026, 9, 2))
+
+    assert observed == {(0, date(2026, 9, 1)): 150.0, (1, date(2026, 9, 1)): None}
+
+
+def test_observed_aqi_between_can_filter_to_one_station(
+    session: Session, stations: list[StationRecord]
+) -> None:
+    repo.upsert_observations(
+        session,
+        [
+            ObservationRecord(station_id=station, obs_date=date(2026, 9, 1), aqi=100.0)
+            for station in range(3)
+        ],
+    )
+
+    observed = repo.observed_aqi_between(session, date(2026, 9, 1), date(2026, 9, 1), station_id=2)
+
+    assert observed == {(2, date(2026, 9, 1)): 100.0}

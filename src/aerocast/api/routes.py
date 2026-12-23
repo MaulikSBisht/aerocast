@@ -18,6 +18,7 @@ from aerocast.api.schemas import (
     ForecastPointResponse,
     HealthResponse,
     InputSchemaResponse,
+    KnownLimitationResponse,
     ModelInfoResponse,
     PredictRequest,
     PredictResponse,
@@ -27,6 +28,7 @@ from aerocast.api.schemas import (
 from aerocast.config import Settings, get_settings
 from aerocast.core.features import normalize_window, validate_raw_window
 from aerocast.core.inference import run_inference
+from aerocast.core.known_limitations import get_known_limitations
 from aerocast.core.registry import get_registry, model_is_loaded
 from aerocast.data.cache import cache_is_reachable
 from aerocast.data.repositories import database_is_reachable
@@ -81,7 +83,8 @@ async def model_info() -> ModelInfoResponse:
     """Describe the model currently being served.
 
     Returns:
-        Version, checksum, opset, dimensions, signature and published metrics.
+        Version, checksum, opset, dimensions, signature, published metrics
+        and known limitations.
 
     Raises:
         ModelLoadError: if the bundle cannot be loaded, surfaced as 503.
@@ -105,6 +108,10 @@ async def model_info() -> ModelInfoResponse:
             output_shape=list(schema.output_shape),
         ),
         published_metrics=metadata.published_metrics,
+        known_limitations=[
+            KnownLimitationResponse(code=item.code, title=item.title, text=item.text)
+            for item in get_known_limitations()
+        ],
     )
 
 

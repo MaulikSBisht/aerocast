@@ -105,3 +105,33 @@ def latest_observation_date(session: Session) -> date | None:
         The maximum ``obs_date``, or ``None`` when nothing is stored.
     """
     return session.execute(select(func.max(Observation.obs_date))).scalar_one_or_none()
+
+
+def observed_aqi_between(
+    session: Session,
+    start: date,
+    end: date,
+    *,
+    station_id: int | None = None,
+) -> dict[tuple[int, date], float | None]:
+    """Return the observed AQI of every stored station-day in a range.
+
+    The stored AQI is computed from observed daily means only (PLAN.md 4.4c),
+    so it is the value forecasts are scored against (D13).
+
+    Args:
+        session: An open session.
+        start: First date to include.
+        end: Last date to include.
+        station_id: Restrict to one station when given.
+
+    Returns:
+        ``(station_id, date)`` mapped to the AQI, ``None`` when the day has a
+        row but no AQI. Days without a row are absent.
+    """
+    statement = select(Observation.station_id, Observation.obs_date, Observation.aqi).where(
+        Observation.obs_date.between(start, end)
+    )
+    if station_id is not None:
+        statement = statement.where(Observation.station_id == station_id)
+    return {(row.station_id, row.obs_date): row.aqi for row in session.execute(statement)}
