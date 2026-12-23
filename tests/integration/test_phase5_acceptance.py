@@ -6,11 +6,16 @@ Each test arrives with the subphase that makes it pass.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client.parser import text_string_to_metric_families
+from sqlalchemy import Engine
 
 from aerocast.main import create_app
+
+from .run_helpers import seed_ok_run
 
 SPEC_SECTION7 = (
     "aerocast_http_requests_total",
@@ -35,3 +40,45 @@ def test_phase5_metrics_exposes_every_spec_section7_name(client: TestClient) -> 
 
     missing = [name for name in SPEC_SECTION7 if f"# HELP {name} " not in text]
     assert missing == []
+
+
+def _cache_events(client: TestClient) -> dict[str, float]:
+    """Hit and miss totals, read from the ``/metrics`` exposition."""
+    events = {"hit": 0.0, "miss": 0.0}
+    for family in text_string_to_metric_families(client.get("/metrics").text):
+        if family.name == "aerocast_cache_events":
+            for sample in family.samples:
+                if sample.name == "aerocast_cache_events_total":
+                    events[sample.labels["result"]] = sample.value
+    return events
+
+
+def test_phase5_repeated_forecast_reads_move_hit_counter_in_metrics(
+    api_client: TestClient, isolated_migrated_engine: Engine
+) -> None:
+    seed_ok_run(isolated_migrated_engine)
+    before = _cache_events(api_client)
+
+    for _ in range(5):
+        assert api_client.get("/forecast").status_code == 200
+
+    after = _cache_events(api_client)
+    assert after["hit"] - before["hit"] == 4
+    assert after["miss"] - before["miss"] == 1
+
+
+def test_phase5_new_run_structurally_invalidates_cache(
+    api_client: TestClient, isolated_migrated_engine: Engine
+) -> None:
+    now = datetime.now(UTC)
+    seed_ok_run(isolated_migrated_engine, generated_at=now - timedelta(hours=1), value=100.0)
+    old = api_client.get("/forecast").json()
+    assert api_client.get("/forecast").json() == old
+
+    new_run = seed_ok_run(isolated_migrated_engine, generated_at=now, value=200.0)
+    before = _cache_events(api_client)
+    fresh = api_client.get("/forecast").json()
+
+    assert fresh["run_id"] == str(new_run) != old["run_id"]
+    assert fresh["items"][0]["predicted_aqi"] == 200.0
+    assert _cache_events(api_client)["miss"] - before["miss"] == 1

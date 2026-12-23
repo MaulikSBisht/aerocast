@@ -85,3 +85,4 @@ Verified 15 Dec 2026:
 - 23 Dec 2026: 5.2 done: HTTP request count and latency per route template in the middleware. Fixed a Phase 3 bug the tests exposed: /predict with too few features answered 500, now 422 (11ee62e). 655 tests. Next: 5.3.
 - 23 Dec 2026: 5.3 done: inference histogram, ingest/forecast freshness gauges set after commit, guard-failure and unresolved-unit counters, gauges reseeded from Postgres at startup (verified across a real restart). 665 tests. Next: 5.4.
 - 23 Dec 2026: Phase 5 paused by the user after 5.3. Remaining: 5.4 (Redis forecast cache), 5.5 (/predict rate limit), Phase 5 gate. PR #4 open with 5.1-5.3.
+- 23 Dec 2026: resumed. 5.4 done: Redis read-through cache on GET /forecast keyed by run_id (6 h TTL), falls back to Postgres when Redis is down. Real stack: 5 reads gave hit 4, miss 1 in /metrics; a new run invalidated the cache; Redis stopped still served 200. 680 tests. Next: 5.5.

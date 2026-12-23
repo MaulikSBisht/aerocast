@@ -1,20 +1,27 @@
 """Tier 1 unit tests for cache connectivity.
 
-Backed by fakeredis, so no Redis server is involved. Caching itself lands in
-Phase 5; this is the readiness ping only.
+Backed by fakeredis, so no Redis server is involved: the readiness ping and
+the forecast read-through cache.
 """
 
 from __future__ import annotations
 
+import uuid
+from datetime import date
+
 import fakeredis
 import pytest
 import redis
+from prometheus_client import REGISTRY
 
 from aerocast.data.cache import (
+    CACHE_TTL_SECONDS,
     CONNECT_TIMEOUT_SECONDS,
     build_client,
     check_connection,
+    forecast_cache_key,
     get_client,
+    read_through,
 )
 
 
@@ -76,3 +83,80 @@ def test_get_client_reads_the_url_from_settings() -> None:
 
     assert kwargs["db"] == 1
     get_client.cache_clear()
+
+
+# --------------------------------------------------------------------------
+# forecast cache (Phase 5.4)
+# --------------------------------------------------------------------------
+
+RUN_ID = uuid.UUID("12345678-1234-5678-1234-567812345678")
+
+
+def _events(result: str) -> float:
+    return REGISTRY.get_sample_value("aerocast_cache_events_total", {"result": result}) or 0.0
+
+
+def test_cache_key_contains_run_id_station_and_date() -> None:
+    key = forecast_cache_key(RUN_ID, station_id=3, target_date=date(2026, 12, 21))
+
+    assert key == f"forecast:{RUN_ID}:3:2026-12-21"
+
+
+def test_cache_key_uses_all_for_absent_filters() -> None:
+    assert forecast_cache_key(RUN_ID, station_id=None, target_date=None) == (
+        f"forecast:{RUN_ID}:all:all"
+    )
+
+
+def test_cache_set_uses_six_hour_ttl() -> None:
+    client = fakeredis.FakeRedis(decode_responses=True)
+
+    read_through("k", lambda: "payload", client=client)
+
+    assert CACHE_TTL_SECONDS == 6 * 3600
+    assert CACHE_TTL_SECONDS - 5 <= client.ttl("k") <= CACHE_TTL_SECONDS
+    assert client.get("k") == "payload"
+
+
+def test_read_through_miss_loads_and_counts_miss() -> None:
+    client = fakeredis.FakeRedis(decode_responses=True)
+    before_miss, before_hit = _events("miss"), _events("hit")
+
+    value = read_through("k", lambda: "payload", client=client)
+
+    assert value == "payload"
+    assert (_events("miss") - before_miss, _events("hit") - before_hit) == (1, 0)
+
+
+def test_read_through_hit_skips_load_and_counts_hit() -> None:
+    client = fakeredis.FakeRedis(decode_responses=True)
+    client.set("k", "cached")
+    before = _events("hit")
+
+    def load() -> str:
+        raise AssertionError("a hit must not load")
+
+    assert read_through("k", load, client=client) == "cached"
+    assert _events("hit") - before == 1
+
+
+def test_cache_get_redis_error_loads_without_writing_and_counts_miss() -> None:
+    class Down(fakeredis.FakeRedis):
+        def get(self, name: object) -> None:
+            raise redis.ConnectionError("down")
+
+        def set(self, *args: object, **kwargs: object) -> None:
+            raise AssertionError("no write after a failed lookup")
+
+    before = _events("miss")
+
+    assert read_through("k", lambda: "payload", client=Down(decode_responses=True)) == "payload"
+    assert _events("miss") - before == 1
+
+
+def test_read_through_write_error_still_returns_loaded_value() -> None:
+    class ReadOnly(fakeredis.FakeRedis):
+        def set(self, *args: object, **kwargs: object) -> None:
+            raise redis.TimeoutError("slow")
+
+    assert read_through("k", lambda: "payload", client=ReadOnly(decode_responses=True)) == "payload"

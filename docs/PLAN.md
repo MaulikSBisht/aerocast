@@ -2,13 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.3. PR #4 open
+- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.4. PR #4 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
-- **Tests:** 665 passing (1 skipped by design)
+- **Tests:** 680 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Paused:** by the user after 5.3 (2026-12-23). Resume with 5.4 (Redis forecast cache), then 5.5 (`/predict` rate limit) and the Phase 5 gate.
-- **Next:** 5.4 (Redis forecast cache), when the user resumes. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 5.5 (`/predict` rate limit), then the Phase 5 gate. (Paused by the user after 5.3 on 2026-12-23; resumed the same day.) Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -431,7 +430,7 @@ Tests (written first):
 Verification: run ingest and forecast locally, then check that the gauge values in `/metrics` match the database timestamps.
 Done when: tests green and `validate` green
 
-**Done (2026-12-23, this commit):** `run_inference` observes `aerocast_inference_duration_seconds` (covers `/predict` and the job). After their transactions commit, `ingest_days` calls `metrics.record_ingest_success` (timestamp, plus `unit_unresolved_total` by pollutant) and `forecast_now` calls `record_forecast_success` (timestamp and the lead-days window end) or, for a failed run, `record_forecast_refused(code)`, leaving the success timestamp alone. `data/freshness.py` `seed_freshness_gauges` reads the newest `observations.ingested_at` (new repository reader `latest_ingested_at`, added to the architecture test's names) and the latest ok run; the lifespan awaits it in a worker thread, and a database error is logged and startup continues. Deviation: the job-metric tests live in a new `tests/integration/test_job_metrics.py` rather than spread over the existing files. 10 new tests. Real check (throwaway `postgres:16-alpine`, real model, live archive): on an empty DB the gauges read 0 and lead days NaN; after ingest 2026-11-16 to 12-18 (200) and a forecast (201), the forecast gauge matched psql's `generated_at` to 0.07 s, lead days 2 ((12-18 + 7) − 12-23), inference count 1; after a restart both timestamps were reseeded exactly to the psql values. The ingest gauge reseeds about 120 s earlier than the in-process value, because `ingested_at` is the transaction's start (`now()`) and the backfill transaction lasts the fetch; documented in `seed_freshness_gauges`.
+**Done (2026-12-23, e793a06):** `run_inference` observes `aerocast_inference_duration_seconds` (covers `/predict` and the job). After their transactions commit, `ingest_days` calls `metrics.record_ingest_success` (timestamp, plus `unit_unresolved_total` by pollutant) and `forecast_now` calls `record_forecast_success` (timestamp and the lead-days window end) or, for a failed run, `record_forecast_refused(code)`, leaving the success timestamp alone. `data/freshness.py` `seed_freshness_gauges` reads the newest `observations.ingested_at` (new repository reader `latest_ingested_at`, added to the architecture test's names) and the latest ok run; the lifespan awaits it in a worker thread, and a database error is logged and startup continues. Deviation: the job-metric tests live in a new `tests/integration/test_job_metrics.py` rather than spread over the existing files. 10 new tests. Real check (throwaway `postgres:16-alpine`, real model, live archive): on an empty DB the gauges read 0 and lead days NaN; after ingest 2026-11-16 to 12-18 (200) and a forecast (201), the forecast gauge matched psql's `generated_at` to 0.07 s, lead days 2 ((12-18 + 7) − 12-23), inference count 1; after a restart both timestamps were reseeded exactly to the psql values. The ingest gauge reseeds about 120 s earlier than the in-process value, because `ingested_at` is the transaction's start (`now()`) and the backfill transaction lasts the fetch; documented in `seed_freshness_gauges`.
 
 ### Phase 5.4: Redis forecast cache
 Goal: `GET /forecast` is cached under keys that include the latest `run_id`, with a 6-hour TTL. If Redis fails, the read is served from the database.
@@ -446,6 +445,8 @@ Tests (written first):
 
 Verification: start the local stack, `curl /forecast` five times, then `curl /metrics | grep cache_events` shows hit=4 and miss=1.
 Done when: tests green and `validate` green
+
+**Done (2026-12-23, this commit):** `data/cache.py` gains `CACHE_TTL_SECONDS` (6 h), `forecast_cache_key` (`forecast:{run_id}:{station|all}:{date|all}`) and `read_through(key, load)`, which counts one hit or miss per call. `read_latest_forecast` validates the station and finds the latest `run_id` in Postgres, then caches the read (`LatestForecast`, through a pydantic `TypeAdapter`), so `lead_days` is still computed per request; hit and miss take the same JSON round trip. `/forecast/history` is not cached. Deviation: one `read_through` replaces the planned `cache_get`/`cache_set` pair, because on Windows an unreachable Redis *times out* (2 s per address) rather than refusing; after a failed lookup the write is skipped, so a dead cache costs one timeout per read, not two. For the same reason the `api_client` test fixture now puts a per-test fakeredis (new `fake_redis` fixture) behind `cache.get_client`; Postgres stays real. New `tests/integration/run_helpers.py` (`seed_ok_run`). 15 new tests, including the two cache acceptance tests. Real check (throwaway `postgres:16-alpine` and `redis:7-alpine`, real model, live ingest 2026-11-16 to 12-18, forecast 201): 5× `/forecast` → `/metrics` miss 1, hit 4; Redis held `forecast:<run_id>:all:all` with TTL 21599 s; hits about 12 ms against 28 ms for the miss; a second forecast run changed the `run_id` and the next read was a miss; with Redis stopped, `/forecast` still answered 200 with all 70 items in 2.03 s (one timeout), counted a miss and logged `cache_lookup_failed` once.
 
 ### Phase 5.5: `/predict` rate limit
 **Note (audit 2026-12-19):** `/predict` is unrated until here. Acceptable, because nothing is deployed before Phase 7.

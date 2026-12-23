@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 
+import fakeredis
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
@@ -16,6 +17,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from aerocast.data import cache
 from aerocast.db.session import build_session_factory, get_engine, get_session_factory
 from aerocast.main import create_app
 
@@ -131,14 +133,25 @@ def _clear_database_caches() -> None:
 
 
 @pytest.fixture
+def fake_redis() -> fakeredis.FakeRedis:
+    """A fresh in-memory Redis per test, decoding to ``str`` like the real client."""
+    return fakeredis.FakeRedis(decode_responses=True)
+
+
+@pytest.fixture
 def api_client(
-    isolated_migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+    isolated_migrated_engine: Engine,
+    fake_redis: fakeredis.FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
-    """The wired app, backed by a throwaway migrated database and the fake archive.
+    """The wired app, backed by a throwaway migrated database, fakeredis and the fake archive.
 
     Routes commit for real, so the database is the per-test one that is dropped
     afterwards. Archive requests go to ``archive_helpers.BASE_URL`` for respx.
+    The cache is fakeredis: on Windows an unreachable Redis costs a 2 s timeout
+    per address, which every forecast read would otherwise pay.
     """
+    monkeypatch.setattr(cache, "get_client", lambda: fake_redis)
     monkeypatch.setenv(
         "DATABASE_URL", isolated_migrated_engine.url.render_as_string(hide_password=False)
     )
