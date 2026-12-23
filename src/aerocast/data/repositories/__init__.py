@@ -26,6 +26,7 @@ from aerocast.data.repositories.health import check_connection, database_is_reac
 from aerocast.data.repositories.observations import (
     MEASUREMENT_FIELDS,
     ObservationRecord,
+    latest_ingested_at,
     latest_observation_date,
     list_observations_between,
     observed_aqi_between,
@@ -52,6 +53,7 @@ __all__ = [
     "insert_drift_results",
     "insert_forecasts",
     "latest_drift_results",
+    "latest_ingested_at",
     "latest_observation_date",
     "latest_successful_run",
     "list_forecast_history",

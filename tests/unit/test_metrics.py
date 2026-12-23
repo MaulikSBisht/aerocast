@@ -106,3 +106,16 @@ def test_metrics_exposes_no_created_series(client: TestClient) -> None:
     metrics.CACHE_EVENTS.labels(result="miss").inc(0)
 
     assert "_created" not in client.get("/metrics").text
+
+
+def test_ingest_counts_unresolved_readings_by_pollutant() -> None:
+    def count(pollutant: str) -> float:
+        labels = {"pollutant": pollutant}
+        return REGISTRY.get_sample_value("aerocast_unit_unresolved_total", labels) or 0.0
+
+    before_co, before_no2 = count("co"), count("no2")
+
+    metrics.record_ingest_success({"co": 3, "no2": 1})
+
+    assert count("co") - before_co == 3
+    assert count("no2") - before_no2 == 1

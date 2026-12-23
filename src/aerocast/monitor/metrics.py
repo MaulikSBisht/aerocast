@@ -12,7 +12,9 @@ lines.
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+import time
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -165,6 +167,53 @@ def set_latest_data_through(day: date | None) -> None:
     """
     global _latest_data_through
     _latest_data_through = day
+
+
+def record_ingest_success(unresolved: Mapping[str, int]) -> None:
+    """Mark an ingest as succeeded now and count the readings it dropped.
+
+    Args:
+        unresolved: Readings no unit rule fits, by pollutant.
+    """
+    INGESTION_LAST_SUCCESS.set(time.time())
+    for pollutant, count in unresolved.items():
+        UNIT_UNRESOLVED.labels(pollutant=pollutant).inc(count)
+
+
+def record_forecast_success(data_through: date) -> None:
+    """Mark a forecast run as succeeded now.
+
+    Args:
+        data_through: The run's window end, for the lead-days gauge.
+    """
+    FORECAST_LAST_SUCCESS.set(time.time())
+    set_latest_data_through(data_through)
+
+
+def record_forecast_refused(reason: str) -> None:
+    """Count a forecast run refused before inference.
+
+    Args:
+        reason: The failed run's code, e.g. ``insufficient_data``.
+    """
+    INPUT_GUARD_FAILURES.labels(reason=reason).inc()
+
+
+def seed_freshness(
+    *, ingested_at: datetime | None, forecast_at: datetime | None, data_through: date | None
+) -> None:
+    """Load the freshness gauges from stored state, so a restart keeps them true.
+
+    Args:
+        ingested_at: When an observation row was last written, if ever.
+        forecast_at: When the latest successful run was generated, if ever.
+        data_through: That run's window end, if any.
+    """
+    if ingested_at is not None:
+        INGESTION_LAST_SUCCESS.set(ingested_at.timestamp())
+    if forecast_at is not None:
+        FORECAST_LAST_SUCCESS.set(forecast_at.timestamp())
+    set_latest_data_through(data_through)
 
 
 def forecast_lead_days(today: date | None = None) -> float:

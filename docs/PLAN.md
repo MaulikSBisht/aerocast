@@ -2,12 +2,13 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.2. PR #4 open
+- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.3. PR #4 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
-- **Tests:** 655 passing (1 skipped by design)
+- **Tests:** 665 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 5.3 (inference and job freshness metrics). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Paused:** by the user after 5.3 (2026-12-23). Resume with 5.4 (Redis forecast cache), then 5.5 (`/predict` rate limit) and the Phase 5 gate.
+- **Next:** 5.4 (Redis forecast cache), when the user resumes. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -414,7 +415,7 @@ Tests (written first):
 Verification: curl a few routes, then grep `/metrics`.
 Done when: tests green and `validate` green
 
-**Done (2026-12-23, this commit):** `RequestContextMiddleware` records `aerocast_http_requests_total` and `aerocast_http_request_duration_seconds` in its `finally`, so handler errors and unhandled 500s count too, through `metrics.record_http_request`. The `path` label is the matched route's template (`scope["route"].path_format`) or `unmatched`, never the raw path. 5 tests in `tests/integration/test_http_metrics.py` (a test-only `/test-items/{item_id}` route proves template labelling; one extra test covers the 500 case). These tests exposed a Phase 3 bug: `/predict` with fewer than 7 features per station answered 500 (`IndexError` in `validate_raw_window`, which ran before the shape check). Fixed separately in `11ee62e` (`fix(predict)`): `validate_raw_window` now checks rank and feature count first, 422 `validation_failed` naming the expected count and the shape received (5 tests); `core/features.py` is now 309 lines, under the 350 cap. Real check: uvicorn with the real model; 3× `/health`, `/model-info`, `/nope/42`, and a bad-shape `/predict` (422), then `/metrics` showed `/health` 200 ×4 (3 plus the startup poll), `/model-info` 200 ×1, `unmatched` 404 ×1, `/predict` 422 ×1, with matching duration counts.
+**Done (2026-12-23, 7cd4890):** `RequestContextMiddleware` records `aerocast_http_requests_total` and `aerocast_http_request_duration_seconds` in its `finally`, so handler errors and unhandled 500s count too, through `metrics.record_http_request`. The `path` label is the matched route's template (`scope["route"].path_format`) or `unmatched`, never the raw path. 5 tests in `tests/integration/test_http_metrics.py` (a test-only `/test-items/{item_id}` route proves template labelling; one extra test covers the 500 case). These tests exposed a Phase 3 bug: `/predict` with fewer than 7 features per station answered 500 (`IndexError` in `validate_raw_window`, which ran before the shape check). Fixed separately in `11ee62e` (`fix(predict)`): `validate_raw_window` now checks rank and feature count first, 422 `validation_failed` naming the expected count and the shape received (5 tests); `core/features.py` is now 309 lines, under the 350 cap. Real check: uvicorn with the real model; 3× `/health`, `/model-info`, `/nope/42`, and a bad-shape `/predict` (422), then `/metrics` showed `/health` 200 ×4 (3 plus the startup poll), `/model-info` 200 ×1, `unmatched` 404 ×1, `/predict` 422 ×1, with matching duration counts.
 
 ### Phase 5.3: Inference and job freshness metrics
 Goal: An inference histogram, plus last-success timestamps that are set when a job succeeds and reloaded from the database at startup, so a restart doesn't make the "hours since ingest" panel jump to a false value.
@@ -429,6 +430,8 @@ Tests (written first):
 
 Verification: run ingest and forecast locally, then check that the gauge values in `/metrics` match the database timestamps.
 Done when: tests green and `validate` green
+
+**Done (2026-12-23, this commit):** `run_inference` observes `aerocast_inference_duration_seconds` (covers `/predict` and the job). After their transactions commit, `ingest_days` calls `metrics.record_ingest_success` (timestamp, plus `unit_unresolved_total` by pollutant) and `forecast_now` calls `record_forecast_success` (timestamp and the lead-days window end) or, for a failed run, `record_forecast_refused(code)`, leaving the success timestamp alone. `data/freshness.py` `seed_freshness_gauges` reads the newest `observations.ingested_at` (new repository reader `latest_ingested_at`, added to the architecture test's names) and the latest ok run; the lifespan awaits it in a worker thread, and a database error is logged and startup continues. Deviation: the job-metric tests live in a new `tests/integration/test_job_metrics.py` rather than spread over the existing files. 10 new tests. Real check (throwaway `postgres:16-alpine`, real model, live archive): on an empty DB the gauges read 0 and lead days NaN; after ingest 2026-11-16 to 12-18 (200) and a forecast (201), the forecast gauge matched psql's `generated_at` to 0.07 s, lead days 2 ((12-18 + 7) − 12-23), inference count 1; after a restart both timestamps were reseeded exactly to the psql values. The ingest gauge reseeds about 120 s earlier than the in-process value, because `ingested_at` is the transaction's start (`now()`) and the backfill transaction lasts the fetch; documented in `seed_freshness_gauges`.
 
 ### Phase 5.4: Redis forecast cache
 Goal: `GET /forecast` is cached under keys that include the latest `run_id`, with a 6-hour TTL. If Redis fails, the read is served from the database.

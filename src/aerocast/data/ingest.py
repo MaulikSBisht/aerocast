@@ -28,6 +28,7 @@ from aerocast.data.openaq import ArchiveClient, LocationDay
 from aerocast.data.repositories import ObservationRecord, list_stations, upsert_observations
 from aerocast.db.session import session_scope
 from aerocast.monitor.logging import get_logger
+from aerocast.monitor.metrics import record_ingest_success
 
 _logger = get_logger(__name__)
 
@@ -190,4 +191,7 @@ def ingest_days(start: date, end: date, *, settings: Settings) -> IngestReport:
     """
     with httpx.Client() as http, session_scope() as session:
         client = ArchiveClient(http, base_url=str(settings.openaq_archive_url))
-        return ingest_range(session, client, start, end, max_days=settings.ingest_max_days)
+        report = ingest_range(session, client, start, end, max_days=settings.ingest_max_days)
+    # Recorded only after the transaction commits.
+    record_ingest_success(report.unresolved_readings)
+    return report

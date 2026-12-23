@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -105,6 +105,21 @@ def latest_observation_date(session: Session) -> date | None:
         The maximum ``obs_date``, or ``None`` when nothing is stored.
     """
     return session.execute(select(func.max(Observation.obs_date))).scalar_one_or_none()
+
+
+def latest_ingested_at(session: Session) -> datetime | None:
+    """Return when an observation row was last written, for the freshness gauge.
+
+    Every upsert refreshes ``ingested_at``, so this is the last ingest that
+    wrote anything.
+
+    Args:
+        session: An open session.
+
+    Returns:
+        The maximum ``ingested_at``, or ``None`` when nothing is stored.
+    """
+    return session.execute(select(func.max(Observation.ingested_at))).scalar_one_or_none()
 
 
 def observed_aqi_between(

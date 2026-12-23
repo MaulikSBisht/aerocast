@@ -40,6 +40,7 @@ from aerocast.data.repositories import (
 from aerocast.db.models import ForecastRun, Station
 from aerocast.db.session import session_scope
 from aerocast.monitor.logging import get_logger
+from aerocast.monitor.metrics import record_forecast_refused, record_forecast_success
 
 _logger = get_logger(__name__)
 
@@ -206,8 +207,11 @@ def forecast_now(registry: ModelRegistry, fill: TrainingFill) -> ForecastOutcome
     """
     with session_scope() as session:
         outcome = run_forecast_job(session, registry, fill)
+    # Recorded only after the transaction commits.
     if outcome.error is not None:
+        record_forecast_refused(outcome.error.code)
         raise outcome.error
+    record_forecast_success(outcome.window_end)
     return outcome
 
 
