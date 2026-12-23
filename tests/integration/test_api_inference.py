@@ -130,6 +130,13 @@ def test_predict_rejects_a_window_of_the_wrong_shape(client: TestClient) -> None
     assert response.json()["error"]["code"] in {"validation_failed", "validation_error"}
 
 
+def test_predict_rejects_a_window_with_too_few_features_as_422(client: TestClient) -> None:
+    response = client.post("/predict", json={"window": [[[1.0]]]})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_failed"
+
+
 def test_predict_rejects_a_ragged_window(client: TestClient) -> None:
     ragged = _window()
     ragged[0][0] = [1.0, 2.0]

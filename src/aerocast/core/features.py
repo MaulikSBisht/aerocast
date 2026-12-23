@@ -164,9 +164,15 @@ def validate_raw_window(
         ranges: Plausible ``(low, high)`` bounds per feature.
 
     Raises:
-        ValidationFailedError: if a value is not finite or falls outside its
-            feature's plausible range. The error names the offending index.
+        ValidationFailedError: if the window is not 4-D with one channel per
+            feature, or a value is not finite or falls outside its feature's
+            plausible range. The error names the offending index.
     """
+    if window.ndim != 4 or window.shape[3] != len(feature_order):
+        raise ValidationFailedError(
+            f"window must be [day][station][feature] with {len(feature_order)} features",
+            detail={"expected_features": len(feature_order), "shape": list(window.shape)},
+        )
     if not bool(np.isfinite(window).all()):
         offender = int(np.argmin(np.isfinite(window)))
         _, day_axis, station_axis, feature_axis = np.unravel_index(offender, window.shape)
