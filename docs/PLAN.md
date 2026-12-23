@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.1
+- **Branch:** `feat/phase-5-cache-metrics`, last subphase 5.2. PR #4 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
-- **Tests:** 645 passing (1 skipped by design)
+- **Tests:** 655 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 5.2 (HTTP request metrics in the middleware). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 5.3 (inference and job freshness metrics). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -399,7 +399,7 @@ Tests (written first):
 Verification: `curl localhost:8000/metrics` lists every name.
 Done when: tests green and `validate` green
 
-**Done (2026-12-23, this commit):** `monitor/metrics.py` defines all 13 series on the default registry (spec §7's eight, the three drift gauges, `unit_unresolved_total`, `input_guard_failures_total`, `forecast_lead_days`), with `set_model_info` (keeps one series), `set_latest_data_through`, `forecast_lead_days` (scrape-time) and `render`. `GET /metrics` in `routes.py`; the lifespan sets `aerocast_model_info` when the bundle loads. Deviation: `disable_created_metrics()`, so no `*_created` series count against the Grafana Cloud free tier's series limit (`type: ignore[no-untyped-call]`, the library leaves it unannotated). 20 new tests, including `test_phase5_metrics_exposes_every_spec_section7_name`. Real check: uvicorn with the real model, `curl /metrics` → 200 `text/plain; version=1.0.0`, 13 `# HELP aerocast_*` lines, `aerocast_model_info{checksum="bc6f20f4…",version="1.0.0"} 1.0` matching `/model-info`, `aerocast_forecast_lead_days NaN` (no run yet).
+**Done (2026-12-23, 913a214):** `monitor/metrics.py` defines all 13 series on the default registry (spec §7's eight, the three drift gauges, `unit_unresolved_total`, `input_guard_failures_total`, `forecast_lead_days`), with `set_model_info` (keeps one series), `set_latest_data_through`, `forecast_lead_days` (scrape-time) and `render`. `GET /metrics` in `routes.py`; the lifespan sets `aerocast_model_info` when the bundle loads. Deviation: `disable_created_metrics()`, so no `*_created` series count against the Grafana Cloud free tier's series limit (`type: ignore[no-untyped-call]`, the library leaves it unannotated). 20 new tests, including `test_phase5_metrics_exposes_every_spec_section7_name`. Real check: uvicorn with the real model, `curl /metrics` → 200 `text/plain; version=1.0.0`, 13 `# HELP aerocast_*` lines, `aerocast_model_info{checksum="bc6f20f4…",version="1.0.0"} 1.0` matching `/model-info`, `aerocast_forecast_lead_days NaN` (no run yet).
 
 ### Phase 5.2: HTTP request metrics in middleware
 Goal: Request count and latency per route template, with label cardinality kept bounded.
@@ -413,6 +413,8 @@ Tests (written first):
 
 Verification: curl a few routes, then grep `/metrics`.
 Done when: tests green and `validate` green
+
+**Done (2026-12-23, this commit):** `RequestContextMiddleware` records `aerocast_http_requests_total` and `aerocast_http_request_duration_seconds` in its `finally`, so handler errors and unhandled 500s count too, through `metrics.record_http_request`. The `path` label is the matched route's template (`scope["route"].path_format`) or `unmatched`, never the raw path. 5 tests in `tests/integration/test_http_metrics.py` (a test-only `/test-items/{item_id}` route proves template labelling; one extra test covers the 500 case). These tests exposed a Phase 3 bug: `/predict` with fewer than 7 features per station answered 500 (`IndexError` in `validate_raw_window`, which ran before the shape check). Fixed separately in `11ee62e` (`fix(predict)`): `validate_raw_window` now checks rank and feature count first, 422 `validation_failed` naming the expected count and the shape received (5 tests); `core/features.py` is now 309 lines, under the 350 cap. Real check: uvicorn with the real model; 3× `/health`, `/model-info`, `/nope/42`, and a bad-shape `/predict` (422), then `/metrics` showed `/health` 200 ×4 (3 plus the startup poll), `/model-info` 200 ×1, `unmatched` 404 ×1, `/predict` 422 ×1, with matching duration counts.
 
 ### Phase 5.3: Inference and job freshness metrics
 Goal: An inference histogram, plus last-success timestamps that are set when a job succeeds and reloaded from the database at startup, so a restart doesn't make the "hours since ingest" panel jump to a false value.

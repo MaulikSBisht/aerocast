@@ -133,6 +133,19 @@ def label_names(name: str) -> tuple[str, ...]:
     return LABELS[name]
 
 
+def record_http_request(*, method: str, path: str, status: int, seconds: float) -> None:
+    """Count one HTTP request and observe its latency.
+
+    Args:
+        method: HTTP method.
+        path: Route template, or ``unmatched``; never the raw path.
+        status: Response status code.
+        seconds: Time from request start to the end of the response.
+    """
+    HTTP_REQUESTS.labels(method=method, path=path, status=str(status)).inc()
+    HTTP_DURATION.labels(path=path).observe(seconds)
+
+
 def set_model_info(version: str, checksum: str) -> None:
     """Point ``aerocast_model_info`` at the served model, keeping one series.
 

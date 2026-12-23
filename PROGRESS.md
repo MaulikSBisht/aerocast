@@ -82,3 +82,4 @@ Verified 15 Dec 2026:
 - 23 Dec 2026: 4.6 done: forecast job (training gap fill, R6 guard, D14 dark-station refusal), migration 0004, POST /internal/forecast. Real model: 201 with 70 rows on the 12-18 window; 422 naming slot 3 once it passed 3 dark days. 593 tests. Next: 4.7.
 - 23 Dec 2026: 4.7 done: GET /forecast and /forecast/history with R7 transparency, /model-info known_limitations, Phase 4 acceptance tests. Phase 4 gate passed on real data (70 points served). 625 tests. Next: merge PR #3, then Phase 5.
 - 23 Dec 2026: PR #3 merged (Phase 4). Phase 5 planned and refined. 5.1 done: monitor/metrics.py with all 13 series, GET /metrics, model_info set at startup. 645 tests. Next: 5.2.
+- 23 Dec 2026: 5.2 done: HTTP request count and latency per route template in the middleware. Fixed a Phase 3 bug the tests exposed: /predict with too few features answered 500, now 422 (11ee62e). 655 tests. Next: 5.3.
