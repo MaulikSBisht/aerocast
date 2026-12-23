@@ -2,12 +2,13 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-6-drift`, last subphase 6.4. PR #5 open
+- **Branch:** `feat/phase-6-drift`, last subphase 6.4 (`3118b98`). PR #5 open with 6.1-6.4
+- **Paused:** by the user after 6.4 (2026-12-24). Remaining for Phase 6: 6.5 and the Phase 6 gate
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`)
 - **Tests:** 737 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 6.5 (drift job, `POST /internal/drift`, gauges). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next, on resume:** 6.5 (drift job, `POST /internal/drift`, gauges), then the Phase 6 gate. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -554,7 +555,7 @@ Tests (written first):
 Verification: `upgrade head` and `downgrade base` on a throwaway Postgres; `\d drift_runs` shows the new nullable columns.
 Done when: tests green and `validate` green
 
-**Done (2026-12-24, this commit):** migration `0005` (`5d9e3b7a1c42`, revises `c8f2a61d0e47`) adds nullable `z_30d` and `z_7d` (REAL), `n_observations` and `psi_observations` (INTEGER) and `reason` (TEXT) to `drift_runs`, and makes `psi`, `ks_stat` and `ks_pvalue` nullable. Its downgrade raises rather than delete history when rows hold null statistics. `DriftRun` and `DriftRecord` match: the statistics and counts are optional (z and counts `>= 0`), and `reason` is required on every new record (nullable in the table only for rows written before `0005`). Spec §4 updated; v2's station-ID migration (D12) is now `0006` in this plan and in `docs/upstream/model-v2-requirements.md`. Deviations: (1) the plan's `test_migration_0005_downgrade_round_trip` is folded into `test_migration_0005_adds_drift_explanation_columns`, which upgrades and then downgrades to `0004`, and `test_migration_0005_downgrade_refuses_rows_with_null_statistics` covers the refusal; (2) since `reason` is now required, seven existing `DriftRecord(...)` constructions in `test_repositories.py` and `test_repository_records.py` pass `reason="fixture"`; no assertion changed. 7 new tests. Real check on a throwaway `postgres:16-alpine`: `upgrade head`, then `\d drift_runs` showed the five new nullable columns and nullable `psi`, `ks_stat`, `ks_pvalue`; with one null-statistics row inserted, `downgrade base` raised `RuntimeError: 1 drift_runs rows have null drift statistics; delete them before downgrading past 0005`; after deleting it, `downgrade base` left only `alembic_version`.
+**Done (2026-12-24, 3118b98):** migration `0005` (`5d9e3b7a1c42`, revises `c8f2a61d0e47`) adds nullable `z_30d` and `z_7d` (REAL), `n_observations` and `psi_observations` (INTEGER) and `reason` (TEXT) to `drift_runs`, and makes `psi`, `ks_stat` and `ks_pvalue` nullable. Its downgrade raises rather than delete history when rows hold null statistics. `DriftRun` and `DriftRecord` match: the statistics and counts are optional (z and counts `>= 0`), and `reason` is required on every new record (nullable in the table only for rows written before `0005`). Spec §4 updated; v2's station-ID migration (D12) is now `0006` in this plan and in `docs/upstream/model-v2-requirements.md`. Deviations: (1) the plan's `test_migration_0005_downgrade_round_trip` is folded into `test_migration_0005_adds_drift_explanation_columns`, which upgrades and then downgrades to `0004`, and `test_migration_0005_downgrade_refuses_rows_with_null_statistics` covers the refusal; (2) since `reason` is now required, seven existing `DriftRecord(...)` constructions in `test_repositories.py` and `test_repository_records.py` pass `reason="fixture"`; no assertion changed. 7 new tests. Real check on a throwaway `postgres:16-alpine`: `upgrade head`, then `\d drift_runs` showed the five new nullable columns and nullable `psi`, `ks_stat`, `ks_pvalue`; with one null-statistics row inserted, `downgrade base` raised `RuntimeError: 1 drift_runs rows have null drift statistics; delete them before downgrading past 0005`; after deleting it, `downgrade base` left only `alembic_version`.
 
 ### Phase 6.5: Drift job + `POST /internal/drift`
 Goal: Read the trailing observations, skipping missing values, normalise them with the scaler, evaluate the 7 features, save them to `drift_runs`, and set the gauges.

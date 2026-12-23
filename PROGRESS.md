@@ -14,11 +14,11 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 |---|---|---|
 | 0 | Upstream: vectorize model, export ONNX, publish release `model-v1.0.0` | DONE (release exists, checksums pinned in models/manifest.json) |
 | 1 | Skeleton: config, logging, error envelope, /health, Docker, CI, make.ps1 | DONE, pushed (21 Sep) |
-| 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE locally (21 Sep, f341c39), pushed; PR #1 open, CI green |
-| 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE locally (30 Sep, 058b389) pushed; PR #2 (stacked on #1) open, CI green incl. real-artifact parity |
-| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | IN PROGRESS (4.0-4.2b done; next 4.3, source now the OpenAQ S3 archive) |
-| 5 | Redis cache keyed by run_id + all Prometheus metrics | NOT STARTED |
-| 6 | Drift: PSI + KS, /internal/drift | NOT STARTED |
+| 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE; PR #1 merged 20 Dec (`fc87b69`) |
+| 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE; PR #2 merged 20 Dec (`175797d`) |
+| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | DONE; PR #3 merged 23 Dec (`5ce9d10`) |
+| 5 | Redis cache keyed by run_id + all Prometheus metrics | DONE; PR #4 merged 24 Dec (`964a508`) |
+| 6 | Drift: PSI + KS, /internal/drift | PAUSED after 6.4 (24 Dec, `3118b98`); PR #5 open; remaining 6.5 + gate |
 | 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | NOT STARTED |
 | 8 | Measure: Locust runs, real README numbers, 5 ADRs, PROJECT_GUIDE.md | NOT STARTED |
 
@@ -92,3 +92,4 @@ Verified 15 Dec 2026:
 - 24 Dec 2026: 6.2 done: one-sample KS against the histogram CDF and the Kolmogorov p-value (numpy, no scipy). Samples from the real baseline give null-like p-values. 708 tests. Next: 6.3.
 - 24 Dec 2026: 6.3 done: drift baseline loaded from the artifact (thresholds included), D3 decision with the F7 7-day z and a reason per verdict. Split scaler.py and drift_decision.py out to keep files small. Fixed the dummy fixture manifest hashing CRLF bytes. parity-real green. 730 tests. Next: 6.4.
 - 24 Dec 2026: 6.4 done: migration 0005 adds z-scores, counts and reason to drift_runs, statistics nullable; downgrade refuses rows with null statistics. v2's migration is now 0006. 737 tests. Next: 6.5.
+- 24 Dec 2026: Phase 6 paused by the user after 6.4. Remaining: 6.5 (drift job, POST /internal/drift, gauges), Phase 6 gate. PR #5 open with 6.1-6.4.
