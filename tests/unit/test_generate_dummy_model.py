@@ -7,6 +7,7 @@ The generator must be deterministic, or the committed fixture drifts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -133,3 +134,41 @@ def test_dummy_baseline_stats_has_one_entry_per_feature(bundle: Path) -> None:
 
     assert len(stats["per_feature"]) == 7
     assert stats["per_feature"][0]["histogram"]["n_bins"] == 10
+
+
+def test_dummy_baseline_mean_and_std_match_its_histogram(bundle: Path) -> None:
+    """Values drawn from a feature's histogram must not look drifted from its
+    own mean and std (uniform within each bin)."""
+    stats = json.loads((bundle / "baseline_stats.json").read_text(encoding="utf-8"))
+    for entry in stats["per_feature"]:
+        edges = np.asarray(entry["histogram"]["bin_edges"])
+        shares = np.asarray(entry["histogram"]["frequencies"])
+        centres, widths = (edges[:-1] + edges[1:]) / 2, np.diff(edges)
+        mean = float(np.sum(shares * centres))
+        var = float(np.sum(shares * ((centres - mean) ** 2 + widths**2 / 12)))
+        assert entry["mean"] == pytest.approx(mean)
+        assert entry["std"] == pytest.approx(var**0.5)
+
+
+def test_dummy_baseline_has_drift_check_thresholds(bundle: Path) -> None:
+    stats = json.loads((bundle / "baseline_stats.json").read_text(encoding="utf-8"))
+
+    assert stats["drift_check"]["single_window"]["warn_above"] == 3.0
+    assert stats["drift_check"]["aggregate"]["warn_above"] == 0.25
+
+
+def test_committed_fixture_matches_its_manifest() -> None:
+    """The committed bundle's checksums describe the bytes git stores (LF), so
+    the generator must not write platform line endings."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "dummy_model"
+    manifest = json.loads((fixture / MANIFEST_NAME).read_text(encoding="utf-8"))
+
+    for name, expected in manifest["artifacts"].items():
+        actual = hashlib.sha256((fixture / name).read_bytes()).hexdigest()
+        assert actual == expected, name
+
+
+def test_build_bundle_writes_lf_line_endings(bundle: Path) -> None:
+    for name in (*ARTIFACT_NAMES, MANIFEST_NAME):
+        if name.endswith(".json"):
+            assert b"\r\n" not in (bundle / name).read_bytes(), name

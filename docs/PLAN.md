@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-6-drift`, last subphase 6.2. PR #5 open
+- **Branch:** `feat/phase-6-drift`, last subphase 6.3. PR #5 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`)
-- **Tests:** 708 passing (1 skipped by design)
+- **Tests:** 730 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing
-- **Next:** 6.3 (breach decision and baseline loading). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 6.4 (migration `0005`: drift run explanations). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -519,7 +519,7 @@ Tests (written first):
 Verification: `pytest -v` green.
 Done when: tests green and `validate` green
 
-**Done (2026-12-24, this commit):** `histogram_cdf` (piecewise linear through `np.interp`, shares normalised, 0 below the first edge and 1 above the last), `ks_statistic` (`max(D+, D-)` over the sorted sample) and `kolmogorov_pvalue(d, n)` (`Q(sqrt(n) d)`: the alternating series for lambda >= 1.18, the theta-function form below it where the alternating one converges badly; numpy only, clamped to [0, 1]). 10 tests in `tests/unit/test_drift_ks.py`, including continuity across the switch (both forms agree to 8 decimals at 0.8 to 1.4). Real check: samples drawn from each of the real baseline's 7 histograms (uniform within bins, the D4 model) at n = 300 and 5000 gave D from 0.012 to 0.074 and p-values spread over (0.013, 0.81), as a null test should; 2 of 14 fell under 0.05, which is why KS stays information only (D3).
+**Done (2026-12-24, efe9c90):** `histogram_cdf` (piecewise linear through `np.interp`, shares normalised, 0 below the first edge and 1 above the last), `ks_statistic` (`max(D+, D-)` over the sorted sample) and `kolmogorov_pvalue(d, n)` (`Q(sqrt(n) d)`: the alternating series for lambda >= 1.18, the theta-function form below it where the alternating one converges badly; numpy only, clamped to [0, 1]). 10 tests in `tests/unit/test_drift_ks.py`, including continuity across the switch (both forms agree to 8 decimals at 0.8 to 1.4). Real check: samples drawn from each of the real baseline's 7 histograms (uniform within bins, the D4 model) at n = 300 and 5000 gave D from 0.012 to 0.074 and p-values spread over (0.013, 0.81), as a null test should; 2 of 14 fell under 0.05, which is why KS stays information only (D3).
 
 ### Phase 6.3: z-score, volume rule, breach decision, baseline loading
 **Amended (audit 2026-12-19, F7):** besides D3, a 7-day window z-check and the guard metrics feed `drift_breached`. Test: `test_drift_short_window_catches_scale_shift`.
@@ -538,6 +538,8 @@ Tests (written first):
 The PSI window is 90 days, my reading of the artifact's "roughly a season". PSI can only breach when at least 90% of the 900 station-days are real, not imputed. Both values are constants in `drift.py`, and the docstring quotes the artifact's note.
 Verification: `pytest -v` green, and `.\make.ps1 parity-real` still green.
 Done when: tests green and `validate` green
+
+**Done (2026-12-24, this commit):** new `core/baseline.py`: `FeatureBaseline`, `DriftBaseline` and `load_baseline` (thresholds read from the artifact's `drift_check`; `ModelLoadError` for a missing `drift_check`, a feature order unlike the scaler's, a malformed histogram or a non-positive std). `ModelRegistry` gains `baseline`; `baseline_stats.json` joins the required files. New `monitor/drift_decision.py`: `z_score` (population sigma), `psi_min_observations` (810 for ten stations), `FeatureDrift` and `evaluate_feature` (D3 plus the F7 7-day z, a reason naming every check, null statistics and `no observations in the 30-day window` for an empty feature). Deviations: (1) the decision lives in `monitor/drift_decision.py` and the baseline in `core/baseline.py`, because `drift.py` would have reached 330 lines and `registry.py` 347 (cap 350); for the same reason `Scaler` and `build_scaler` moved from `registry.py` to new `core/scaler.py` (registry now 288 lines; `features.py`, `inference.py` and `test_features.py` import it from there; no assertion changed); (2) the dummy generator now derives each feature's mean and std from its own histogram (they were a fixed 0.2 and 0.1 against random histograms near 0.5, so a sample from the histogram scored z of about 3) and adds `drift_check` with the real thresholds; no extra random draws, so the ONNX, adjacency and parity fixtures are byte-identical; (3) the schema test compares the keys the loader reads, since the real file also records training counts a dummy lacks; (4) baseline tests live in new `tests/unit/test_baseline.py`. Also fixed a pre-existing fixture bug: the committed dummy `manifest.json` hashed the JSON files as CRLF bytes (an earlier generation on Windows) while git stores LF, so the manifest did not match its own fixture on a clean checkout; the generator now writes `newline="\n"`, and `test_committed_fixture_matches_its_manifest` and `test_build_bundle_writes_lf_line_endings` guard it. 22 new tests. Real check: the real bundle loads its baseline with `z_max` 3.0 and `psi_max` 0.25 from the artifact and 7 features in scaler order (pm25 mean 0.1554, std 0.1252 ... aqi mean 0.4377, std 0.2492); `.\make.ps1 parity-real` 8 passed.
 
 ### Phase 6.4: Drift orchestrator + `POST /internal/drift`
 Goal: Read the trailing observations, leaving out imputed rows, normalise them with the scaler, evaluate the 7 features, save them to `drift_runs`, and set the gauges.

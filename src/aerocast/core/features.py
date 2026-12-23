@@ -18,7 +18,7 @@ import numpy as np
 import numpy.typing as npt
 
 from aerocast.api.errors import InsufficientDataError, ValidationFailedError
-from aerocast.core.registry import Scaler
+from aerocast.core.scaler import Scaler
 from aerocast.db.models import Observation
 from aerocast.monitor.logging import get_logger
 

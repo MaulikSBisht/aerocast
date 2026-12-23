@@ -1,8 +1,10 @@
 """Drift statistics against the training baseline (spec §6, decisions D3 and D4).
 
-Pure functions over arrays already in the model's min-max normalised space, the
-domain ``baseline_stats.json`` describes. Reading observations and saving
-results is ``data.drift_job``'s concern.
+Pure statistics over arrays already in the model's min-max normalised space,
+the domain ``baseline_stats.json`` describes: PSI, and one-sample KS against
+the histogram's CDF with its p-value. The breach decision is in
+``monitor.drift_decision``; reading observations and saving results is
+``data.drift_job``'s concern.
 """
 
 from __future__ import annotations

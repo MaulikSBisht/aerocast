@@ -7,9 +7,9 @@
   "artifacts": {
     "aqi_model.onnx": "ec12481ebdb6623ecf08d83c60b29b5adfdc756717b9ef19383b49d82d1095a0",
     "A0_static.npy": "a7b792cd154a03eeeeab6ea6c09a7bf8a9f8b509deabc528c3a0d83bd1a535b0",
-    "scaler.json": "8f5323a08c093101c8708d5f3f1d51e883ff057a9777c28cae76c337e0f20868",
-    "dataset_info.json": "8593006632ab5740c305537d4ba1919101e186dfa291d766e3aa5fcdd558fa68",
-    "baseline_stats.json": "524da77d718f751985517da69674b35844806353af6b1f065121843f32ecc4d3",
+    "scaler.json": "9cdf67c5557145c5b4d95aa4e3a73633381331e12d9eb62fbe0f3dc9ec545476",
+    "dataset_info.json": "87910bf820e2c24503178f334833113bfb2c8655ca0baae100c51df994044854",
+    "baseline_stats.json": "faf0c721366bc744eef34fcbc52a7a41a5b668d5a8ccb901c18329cbea23cc81",
     "parity_fixture.npz": "2997d904e8f43b65c7e5004c5a166c98d3ba06f23c611e296366aec809371cef"
   }
 }

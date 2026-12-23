@@ -14,8 +14,8 @@
   "per_feature": [
     {
       "feature": "pm25",
-      "mean": 0.2,
-      "std": 0.1,
+      "mean": 0.5126299694189603,
+      "std": 0.30167306948938427,
       "min": 0.0,
       "max": 1.0,
       "p01": 0.01,
@@ -70,8 +70,8 @@
     },
     {
       "feature": "pm10",
-      "mean": 0.2,
-      "std": 0.1,
+      "mean": 0.5188646788990826,
+      "std": 0.2789362631045737,
       "min": 0.0,
       "max": 1.0,
       "p01": 0.01,
@@ -126,8 +126,8 @@
     },
     {
       "feature": "no2",
-      "mean": 0.2,
-      "std": 0.1,
+      "mean": 0.43520697625551585,
+      "std": 0.2779961634191302,
       "min": 0.0,
       "max": 1.0,
       "p01": 0.01,
@@ -182,8 +182,8 @@
     },
     {
       "feature": "so2",
-      "mean": 0.2,
-      "std": 0.1,
+      "mean": 0.49385292991191115,
+      "std": 0.26961870239208896,
       "min": 0.0,
       "max": 1.0,
       "p01": 0.01,
@@ -238,8 +238,8 @@
     },
     {
       "feature": "o3",
-      "mean": 0.2,
-      "std": 0.1,
+      "mean": 0.578305785123967,
+      "std": 0.2855961724412441,
       "min": 0.0,
       "max": 1.0,
       "p01": 0.01,
@@ -294,8 +294,8 @@
     },
     {
       "feature": "co",
-      "mean": 0.2,
-      "std": 0.1,
+      "mean": 0.5024624240486089,
+      "std": 0.3167705468679476,
       "min": 0.0,
       "max": 1.0,
       "p01": 0.01,
@@ -350,8 +350,8 @@
     },
     {
       "feature": "aqi",
-      "mean": 0.2,
-      "std": 0.1,
+      "mean": 0.43797321658511457,
+      "std": 0.25988774223689454,
       "min": 0.0,
       "max": 1.0,
       "p01": 0.01,
@@ -404,5 +404,18 @@
         "max": 500.0
       }
     }
-  ]
+  ],
+  "drift_check": {
+    "single_window": {
+      "metric": "population-sigma z of the window mean: abs(window.mean() - mean) / std",
+      "warn_above": 3.0,
+      "note": "Dummy: the real artifact's threshold, for the schema and tests."
+    },
+    "aggregate": {
+      "metric": "population stability index against histogram.frequencies, clipping to bin_edges",
+      "warn_above": 0.25,
+      "min_observations": 20000,
+      "note": "Dummy: the real artifact's threshold, for the schema and tests."
+    }
+  }
 }

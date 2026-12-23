@@ -21,7 +21,8 @@ from aerocast.core.features import (
     validate_raw_window,
     window_bounds,
 )
-from aerocast.core.registry import Scaler, load_registry
+from aerocast.core.registry import load_registry
+from aerocast.core.scaler import Scaler
 from aerocast.db.models import Observation
 
 FIXTURE_BUNDLE = Path(__file__).resolve().parents[1] / "fixtures" / "dummy_model"
