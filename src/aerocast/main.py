@@ -15,7 +15,7 @@ from aerocast.api.middleware import RequestContextMiddleware, register_exception
 from aerocast.api.routes import router as public_router
 from aerocast.config import Settings, get_settings
 from aerocast.core.registry import get_registry, model_is_loaded
-from aerocast.data.freshness import seed_freshness_gauges
+from aerocast.data.freshness import seed_drift_gauges, seed_freshness_gauges
 from aerocast.monitor.logging import configure_logging, get_logger
 from aerocast.monitor.metrics import set_model_info
 
@@ -24,7 +24,7 @@ _logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Publish model info, seed the freshness gauges, and log startup and shutdown.
+    """Publish model info, seed the freshness and drift gauges, and log startup and shutdown.
 
     Args:
         app: The application being started.
@@ -36,6 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _publish_model_info()
     # Bounded by the database connect timeout; a down database is logged, not fatal.
     await asyncio.to_thread(seed_freshness_gauges)
+    await asyncio.to_thread(seed_drift_gauges)
     _logger.info(
         "service_started",
         service=settings.service_name,

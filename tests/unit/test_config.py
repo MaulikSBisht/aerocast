@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from aerocast.config import Settings, get_settings
+from aerocast.config import Settings, get_settings, psycopg_url
 
 REQUIRED_ENV = {
     "DATABASE_URL": "postgresql+psycopg://user:pw@localhost:5432/aerocast",
@@ -255,3 +255,16 @@ def test_settings_leaves_an_explicit_driver_alone(clean_env: pytest.MonkeyPatch)
     settings = Settings(_env_file=None)
 
     assert settings.database_url.get_secret_value() == REQUIRED_ENV["DATABASE_URL"]
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("postgresql://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+        ("postgres://u:p@h/db?sslmode=require", "postgresql+psycopg://u:p@h/db?sslmode=require"),
+        ("postgresql+psycopg://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+        ("sqlite:///x.db", "sqlite:///x.db"),
+    ],
+)
+def test_psycopg_url_rewrites_only_bare_postgres_schemes(given: str, expected: str) -> None:
+    assert psycopg_url(given) == expected

@@ -19,7 +19,7 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 | 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | DONE; PR #3 merged 23 Dec (`5ce9d10`) |
 | 5 | Redis cache keyed by run_id + all Prometheus metrics | DONE; PR #4 merged 24 Dec (`964a508`) |
 | 6 | Drift: PSI + KS, /internal/drift | DONE (24 Dec); PR #5 merged (`9c71438`) |
-| 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | IN PROGRESS (7.1 done) |
+| 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | IN PROGRESS (7.1-7.2 done) |
 | 8 | Measure: Locust runs, real README numbers, 5 ADRs, PROJECT_GUIDE.md | NOT STARTED |
 
 Verified 15 Dec 2026:
@@ -96,3 +96,4 @@ Verified 15 Dec 2026:
 - 24 Dec 2026: resumed; 6.5 done: drift job, POST /internal/drift, drift gauges; 4 acceptance tests green. Real run on 92 days: all z under 0.65, PSI breaches pm25/o3/aqi (0.27-0.39, likely seasonal) and co (2.24, F1). Gate waits on the user's call on PSI. 752 tests.
 - 24 Dec 2026: user moved drift PSI to a 365-day window. Phase 6 gate passed: a year of live archive data (3491 rows), POST /internal/drift 200, 7 rows, 21 gauges; PSI 0.02-0.17 for six features, co 2.35 breaches (F1, expected); all z under 0.65. 752 tests, validate green. Next: merge PR #5, plan Phase 7.
 - 24 Dec 2026: PR #5 merged (9c71438). Phase 7 planned: CO left out of the drift alert under v1, metrics via Fly managed Prometheus (user decisions). 7.1 done: bare postgresql:// URLs accepted, fly.toml; the image ran its release command and served /ready on throwaway Postgres/Redis at 98 MiB. 765 tests. Next: 7.2.
+- 24 Dec 2026: 7.2 done: drift gauges reseeded at startup from the latest stored run (equal to psql after a restart); alembic -x url now also accepts a bare postgresql:// URL. 773 tests. Next: 7.3.

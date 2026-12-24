@@ -50,6 +50,15 @@ def test_upgrade_head_creates_every_specified_table(empty_database_url: str) -> 
     assert EXPECTED_TABLES <= _table_names(empty_database_url)
 
 
+def test_upgrade_head_accepts_a_bare_postgresql_url(empty_database_url: str) -> None:
+    """``alembic -x url=`` or a configured URL may be a provider's bare scheme (PLAN.md 7.2)."""
+    bare = "postgresql://" + empty_database_url.partition("://")[2]
+
+    command.upgrade(alembic_config(bare), "head")
+
+    assert "alembic_version" in _table_names(empty_database_url)
+
+
 def test_upgrade_head_records_its_version(empty_database_url: str) -> None:
     command.upgrade(alembic_config(empty_database_url), "head")
 

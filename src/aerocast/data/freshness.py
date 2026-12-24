@@ -1,17 +1,22 @@
-"""Seed the freshness gauges from the database at startup (PLAN.md 5.3).
+"""Seed gauges from the database at startup (PLAN.md 5.3, 7.2).
 
 Without this, a restart would reset "hours since the last ingest" to a false
-value until the next daily run.
+value until the next daily run, and would blank the drift gauges, so a deploy
+would break the drift alert's two-run continuity.
 """
 
 from __future__ import annotations
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from aerocast.data.repositories import latest_ingested_at, latest_successful_run
+from aerocast.data.repositories import (
+    latest_drift_results,
+    latest_ingested_at,
+    latest_successful_run,
+)
 from aerocast.db.session import session_scope
 from aerocast.monitor.logging import get_logger
-from aerocast.monitor.metrics import seed_freshness
+from aerocast.monitor.metrics import record_drift, seed_freshness
 
 _logger = get_logger(__name__)
 
@@ -41,5 +46,27 @@ def seed_freshness_gauges() -> bool:
             )
     except SQLAlchemyError as exc:
         _logger.warning("freshness_seed_failed", error=str(exc))
+        return False
+    return True
+
+
+def seed_drift_gauges() -> bool:
+    """Load the latest stored drift run into the drift gauges.
+
+    Each feature's PSI, 30-day z and verdict are published as the run left
+    them (a null statistic as NaN). With no drift run stored, the gauges are
+    left as they are.
+
+    Returns:
+        ``True`` if the database was read; ``False`` if it could not be, which
+        is logged and left to ``/ready`` to report.
+    """
+    try:
+        with session_scope() as session:
+            rows = latest_drift_results(session)
+            for row in rows:
+                record_drift(row.feature, psi=row.psi, z=row.z_30d, breached=row.breached)
+    except SQLAlchemyError as exc:
+        _logger.warning("drift_seed_failed", error=str(exc))
         return False
     return True

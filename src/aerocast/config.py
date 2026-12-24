@@ -74,17 +74,8 @@ class Settings(BaseSettings):
     @field_validator("database_url", mode="before")
     @classmethod
     def _use_psycopg_driver(cls, value: object) -> object:
-        """Point a bare ``postgresql://`` or ``postgres://`` URL at psycopg 3.
-
-        Managed Postgres providers hand out the bare scheme, which SQLAlchemy
-        maps to psycopg2, a driver this service does not install. The rest of
-        the URL, query string included (``sslmode=require``), is kept as is.
-        """
-        if isinstance(value, str):
-            scheme, separator, rest = value.partition("://")
-            if separator and scheme in {"postgresql", "postgres"}:
-                return f"postgresql+psycopg://{rest}"
-        return value
+        """Point a provider's bare Postgres URL at psycopg 3 (``psycopg_url``)."""
+        return psycopg_url(value) if isinstance(value, str) else value
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -101,6 +92,26 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return value.strip().lower()
         return value
+
+
+def psycopg_url(url: str) -> str:
+    """Point a bare ``postgresql://`` or ``postgres://`` URL at psycopg 3.
+
+    Managed Postgres providers hand out the bare scheme, which SQLAlchemy maps
+    to psycopg2, a driver this service does not install. The rest of the URL,
+    query string included (``sslmode=require``), is kept; any other URL is
+    returned unchanged.
+
+    Args:
+        url: A database URL.
+
+    Returns:
+        The URL with the ``postgresql+psycopg`` scheme if it was bare Postgres.
+    """
+    scheme, separator, rest = url.partition("://")
+    if separator and scheme in {"postgresql", "postgres"}:
+        return f"postgresql+psycopg://{rest}"
+    return url
 
 
 @lru_cache(maxsize=1)
