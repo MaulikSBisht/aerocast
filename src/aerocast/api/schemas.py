@@ -177,6 +177,31 @@ class ForecastRunResponse(BaseModel):
     clipped_values: int
 
 
+class FeatureDriftResponse(BaseModel):
+    """One feature's drift verdict and the statistics behind it."""
+
+    feature: str
+    z_30d: float | None = Field(description="Population-sigma z of the 30-day mean.")
+    z_7d: float | None = Field(description="Population-sigma z of the 7-day mean.")
+    psi: float | None = Field(description="PSI over the 90-day window.")
+    psi_counted: bool = Field(description="Whether the PSI window had the volume to count.")
+    n_observations: int = Field(description="Observed values in the 30-day window.")
+    psi_observations: int = Field(description="Observed values in the 90-day window.")
+    ks_stat: float | None = Field(description="One-sample KS statistic; information only.")
+    ks_pvalue: float | None
+    breached: bool
+    reason: str = Field(description="Every check and its outcome, in words.")
+
+
+class DriftRunResponse(BaseModel):
+    """A drift check the job saved (``POST /internal/drift``)."""
+
+    run_at: datetime
+    model_version: str
+    window_end: date = Field(description="The latest observed date the windows end on.")
+    results: list[FeatureDriftResponse]
+
+
 class StationSourceResponse(BaseModel):
     """A model slot and the archive station whose data really feeds it (D8)."""
 

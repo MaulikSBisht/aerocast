@@ -2,13 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-6-drift`, last subphase 6.4 (`3118b98`). PR #5 open with 6.1-6.4
-- **Paused:** by the user after 6.4 (2026-12-24). Remaining for Phase 6: 6.5 and the Phase 6 gate
+- **Branch:** `feat/phase-6-drift`, last subphase 6.5. PR #5 open with 6.1-6.5
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`)
-- **Tests:** 737 passing (1 skipped by design)
+- **Tests:** 752 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
-- **Blocked:** nothing
-- **Next, on resume:** 6.5 (drift job, `POST /internal/drift`, gauges), then the Phase 6 gate. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Blocked:** the Phase 6 gate waits on a user decision: on 92 days of real data, PSI over the 90-day window breaches for pm25, o3, co and aqi while every z-score stays under 0.65 (6.5 Done record)
+- **Next:** the Phase 6 gate, once the PSI question is decided. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -570,6 +569,8 @@ Tests (written first):
 
 Verification: on the local stack with real ingested data, `curl POST /internal/drift` returns 200 and 7 rows land in `drift_runs`, with the gauges visible in `/metrics`.
 Done when: tests green, all 4 acceptance tests green, and the phase gate passes
+
+**Done (2026-12-24, this commit):** new `data/drift_job.py`: `run_drift` ends every window on `latest_observation_date` (422 `insufficient_data` and no rows when nothing is stored), reads 90 days, pools each feature's observed values over all stations (nulls skipped), scales them with the scaler's min-max and clips to [0, 1], evaluates 30-day z, 7-day z, 90-day PSI and KS, and stores one row per feature with a shared `run_at`; `drift_now` commits, then sets the gauges. `monitor/metrics.py` gains `record_drift` (NaN for a statistic that could not be computed). `POST /internal/drift` (plain `def`, bearer token) returns 200 `DriftRunResponse` with every feature's statistics, counts, `psi_counted`, verdict and reason. Spec §6 now describes the rule as built (D3, D4, F7). Deviations: (1) the dummy generator now halves each bin's drawn count from the one below (`* 2 ** (9 - i)`, no extra random draws), so the dummy baseline sits low like real pollutants (means 0.12-0.20, std 0.13-0.15); with near-uniform histograms (std about 0.29) a shifted feature clipped to [0, 1] could never reach z 3, and `test_dummy_baseline_leaves_room_for_a_z_breach` pins the property; (2) the acceptance tests found that `drift_runs` REAL columns reject a value that rounds to zero in float32 (Postgres `NumericValueOutOfRange: underflow` on a KS p-value of 1.26e-248), so `DriftRecord` stores any statistic below the smallest normal float32 as 0 (two new tests); (3) KS is recorded in `drift_runs` and the response but has no gauge, as spec §7 lists none; (4) besides the planned route tests, `test_drift_windows_count_back_from_latest_observation` and `test_drift_psi_not_counted_below_volume`. 15 new tests (the 4 acceptance tests included). Real run (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`, shell-generated token): ingest 2026-09-18 to 12-18 from the live archive in 6 min 43 s, 886 rows (34 station-days had no file); `POST /internal/drift` 200, `window_end` 2026-12-18; 7 rows in psql sharing one `run_at`, each with its reason; the 21 drift gauges in `/metrics` matched the rows. Normalisation cross-checked: pm25's 30-day mean of 123.9 against the baseline's raw mean 110.2 and std 85.25 gives z 0.16, as reported. Verdicts: every z is small (z_30d 0.06-0.57, z_7d 0.06-0.64), so the 7-day check did not fire on normal data; PSI was counted for all 7 (864-865 of 810 needed) and breached for pm25 (0.266), o3 (0.390), aqi (0.321) and co (2.237); pm10 0.163, no2 0.124 and so2 0.027 did not. CO is the expected F1 finding (observed CO averages 2.05 against training's 5.14). The others look seasonal: the window covers one season (late monsoon to winter) against a training histogram of all seasons, and the artifact's own note puts multi-season test-split PSI at 0.11-0.15 against about 4 for one 30-day window. Left as built and put to the user before the gate, rather than retuned. KS p-values were 5.5e-06 to 1.5e-61, the CO one stored as 0. `validate` green (752 passed, 1 skipped), image 336.6 MB.
 
 **Phase 6 gate:** acceptance tests, suite and `validate` green, plus a real local drift run. Then PROGRESS, push, PR.
 

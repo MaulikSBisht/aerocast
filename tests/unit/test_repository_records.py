@@ -149,6 +149,16 @@ def test_drift_record_rejects_a_negative_observation_count() -> None:
         DriftRecord(feature="pm25", breached=False, n_observations=-1, reason="fixture")
 
 
+def test_drift_record_flushes_values_too_small_for_real_to_zero() -> None:
+    """drift_runs columns are REAL (float32); Postgres rejects a value that would
+    round to zero there. A KS p-value of 1e-248 is zero for every purpose."""
+    record = DriftRecord(
+        feature="no2", ks_stat=0.97, ks_pvalue=1e-248, z_30d=1e-60, breached=True, reason="r"
+    )
+
+    assert (record.ks_pvalue, record.z_30d, record.ks_stat) == (0.0, 0.0, 0.97)
+
+
 def test_records_are_immutable() -> None:
     record = ObservationRecord(station_id=0, obs_date=date(2026, 9, 1))
 

@@ -16,6 +16,8 @@ from fastapi import APIRouter, Depends, Header, status
 from aerocast.api.dependencies import today_ist_dependency
 from aerocast.api.errors import UnauthorizedError, ValidationFailedError
 from aerocast.api.schemas import (
+    DriftRunResponse,
+    FeatureDriftResponse,
     ForecastRunResponse,
     IngestRequest,
     IngestResponse,
@@ -24,6 +26,7 @@ from aerocast.api.schemas import (
 from aerocast.config import Settings, get_settings
 from aerocast.core.registry import ModelRegistry, get_registry
 from aerocast.core.training_fill import TrainingFill, get_training_fill
+from aerocast.data.drift_job import drift_now
 from aerocast.data.forecast_job import forecast_now
 from aerocast.data.ingest import ingest_days
 
@@ -149,4 +152,37 @@ def forecast(
         inference_ms=outcome.inference_ms,
         imputed_days={str(station): count for station, count in outcome.imputed_days.items()},
         clipped_values=outcome.clipped_values,
+    )
+
+
+@router.post("/drift", response_model=DriftRunResponse, summary="Run the drift check")
+def drift(registry: Annotated[ModelRegistry, Depends(get_registry)]) -> DriftRunResponse:
+    """Compare recent observations with the training baseline and save the verdicts.
+
+    One row per feature is stored, and the drift gauges are set.
+
+    Raises:
+        InsufficientDataError: no observations are stored (422).
+    """
+    outcome = drift_now(registry)
+    return DriftRunResponse(
+        run_at=outcome.run_at,
+        model_version=outcome.model_version,
+        window_end=outcome.window_end,
+        results=[
+            FeatureDriftResponse(
+                feature=result.feature,
+                z_30d=result.z_30d,
+                z_7d=result.z_7d,
+                psi=result.psi,
+                psi_counted=result.psi_counted,
+                n_observations=result.n_observations,
+                psi_observations=result.psi_observations,
+                ks_stat=result.ks_stat,
+                ks_pvalue=result.ks_pvalue,
+                breached=result.breached,
+                reason=result.reason,
+            )
+            for result in outcome.results
+        ],
     )

@@ -18,7 +18,7 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 | 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE; PR #2 merged 20 Dec (`175797d`) |
 | 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | DONE; PR #3 merged 23 Dec (`5ce9d10`) |
 | 5 | Redis cache keyed by run_id + all Prometheus metrics | DONE; PR #4 merged 24 Dec (`964a508`) |
-| 6 | Drift: PSI + KS, /internal/drift | PAUSED after 6.4 (24 Dec, `3118b98`); PR #5 open; remaining 6.5 + gate |
+| 6 | Drift: PSI + KS, /internal/drift | IN PROGRESS: 6.1-6.5 done; PR #5 open; gate waits on the PSI decision |
 | 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | NOT STARTED |
 | 8 | Measure: Locust runs, real README numbers, 5 ADRs, PROJECT_GUIDE.md | NOT STARTED |
 
@@ -93,3 +93,4 @@ Verified 15 Dec 2026:
 - 24 Dec 2026: 6.3 done: drift baseline loaded from the artifact (thresholds included), D3 decision with the F7 7-day z and a reason per verdict. Split scaler.py and drift_decision.py out to keep files small. Fixed the dummy fixture manifest hashing CRLF bytes. parity-real green. 730 tests. Next: 6.4.
 - 24 Dec 2026: 6.4 done: migration 0005 adds z-scores, counts and reason to drift_runs, statistics nullable; downgrade refuses rows with null statistics. v2's migration is now 0006. 737 tests. Next: 6.5.
 - 24 Dec 2026: Phase 6 paused by the user after 6.4. Remaining: 6.5 (drift job, POST /internal/drift, gauges), Phase 6 gate. PR #5 open with 6.1-6.4.
+- 24 Dec 2026: resumed; 6.5 done: drift job, POST /internal/drift, drift gauges; 4 acceptance tests green. Real run on 92 days: all z under 0.65, PSI breaches pm25/o3/aqi (0.27-0.39, likely seasonal) and co (2.24, F1). Gate waits on the user's call on PSI. 752 tests.

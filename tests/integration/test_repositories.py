@@ -499,6 +499,17 @@ def test_insert_drift_results_stores_reason_and_z_scores(session: Session) -> No
     assert row.reason == record.reason
 
 
+def test_insert_drift_results_stores_a_vanishing_pvalue_as_zero(session: Session) -> None:
+    record = DriftRecord(
+        feature="no2", psi=11.7, ks_stat=0.98, ks_pvalue=1.26e-248, breached=True, reason="r"
+    )
+
+    repo.insert_drift_results(session, model_version="1.0.0", records=[record])
+
+    (row,) = repo.latest_drift_results(session)
+    assert row.ks_pvalue == 0.0
+
+
 def test_insert_drift_results_allows_null_stats_for_empty_feature(session: Session) -> None:
     record = DriftRecord(
         feature="so2",

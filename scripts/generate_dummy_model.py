@@ -154,7 +154,11 @@ def _baseline_stats(rng: np.random.Generator) -> dict[str, Any]:
     """Build drift baseline statistics with the real schema."""
     per_feature = []
     for name in FEATURES:
-        counts = rng.integers(low=10, high=1000, size=10)
+        # Each bin's count halves from the one below, so the distribution sits
+        # low with a small spread like real pollutant baselines (normalised
+        # pm25: mean 0.16, std 0.13). A uniform-looking baseline would leave a
+        # shifted feature, clipped to [0, 1], no room to reach z > 3.
+        counts = rng.integers(low=10, high=1000, size=10) * 2 ** np.arange(9, -1, -1)
         total = int(counts.sum())
         shares = counts / total
         # Mean and population std of the histogram itself (uniform within each

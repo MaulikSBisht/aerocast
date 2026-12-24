@@ -172,3 +172,12 @@ def test_build_bundle_writes_lf_line_endings(bundle: Path) -> None:
     for name in (*ARTIFACT_NAMES, MANIFEST_NAME):
         if name.endswith(".json"):
             assert b"\r\n" not in (bundle / name).read_bytes(), name
+
+
+def test_dummy_baseline_leaves_room_for_a_z_breach(bundle: Path) -> None:
+    """Normalised values are clipped to [0, 1], so a shifted feature can only
+    breach on z when the baseline sits low with a small spread, as real
+    pollutant baselines do."""
+    stats = json.loads((bundle / "baseline_stats.json").read_text(encoding="utf-8"))
+    for entry in stats["per_feature"]:
+        assert (1.0 - entry["mean"]) / entry["std"] > 3.0, entry["feature"]
