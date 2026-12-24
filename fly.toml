@@ -1,0 +1,50 @@
+# Fly.io deployment for aerocast (PLAN.md 7.1, spec section 10).
+#
+# Secrets are never set here: DATABASE_URL, REDIS_URL and INTERNAL_TOKEN come
+# from `fly secrets set`. Everything below is safe to commit.
+
+app = "aerocast"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  # Runs in a temporary machine from the new image before it takes traffic;
+  # a failed migration stops the release.
+  release_command = "alembic upgrade head"
+
+[env]
+  ENVIRONMENT = "production"
+  LOG_LEVEL = "INFO"
+  MODEL_RELEASE_TAG = "model-v1.0.0"
+  # Fly's proxy sets this to the real client address; the /predict rate limit
+  # keys on it (spec section 8).
+  CLIENT_IP_HEADER = "Fly-Client-IP"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # One always-on machine: the model loads once at startup, and the daily job
+  # and Grafana's scrapes expect it to be there.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+
+# Fly's managed Prometheus scrapes this; Grafana Cloud reads it as a data
+# source (docs/observability.md).
+[metrics]
+  port = 8000
+  path = "/metrics"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "256mb"

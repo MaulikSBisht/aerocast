@@ -71,6 +71,21 @@ class Settings(BaseSettings):
     # client cannot pick its own rate-limit key.
     client_ip_header: str | None = None
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _use_psycopg_driver(cls, value: object) -> object:
+        """Point a bare ``postgresql://`` or ``postgres://`` URL at psycopg 3.
+
+        Managed Postgres providers hand out the bare scheme, which SQLAlchemy
+        maps to psycopg2, a driver this service does not install. The rest of
+        the URL, query string included (``sslmode=require``), is kept as is.
+        """
+        if isinstance(value, str):
+            scheme, separator, rest = value.partition("://")
+            if separator and scheme in {"postgresql", "postgres"}:
+                return f"postgresql+psycopg://{rest}"
+        return value
+
     @field_validator("log_level", mode="before")
     @classmethod
     def _normalize_log_level(cls, value: object) -> object:

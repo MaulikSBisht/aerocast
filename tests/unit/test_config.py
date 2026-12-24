@@ -217,3 +217,41 @@ def test_settings_rejects_out_of_range_ingest_values(
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("scheme", ["postgresql", "postgres"])
+def test_settings_rewrites_plain_postgresql_url_to_psycopg(
+    clean_env: pytest.MonkeyPatch, scheme: str
+) -> None:
+    """Neon hands out ``postgresql://``; SQLAlchemy would pick the absent psycopg2."""
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+    clean_env.setenv("DATABASE_URL", f"{scheme}://user:pw@db.example:5432/aerocast")
+
+    settings = Settings(_env_file=None)
+
+    assert (
+        settings.database_url.get_secret_value()
+        == "postgresql+psycopg://user:pw@db.example:5432/aerocast"
+    )
+
+
+def test_settings_keeps_query_string_when_rewriting(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+    clean_env.setenv("DATABASE_URL", "postgresql://user:pw@ep-x.neon.tech/aerocast?sslmode=require")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url.get_secret_value() == (
+        "postgresql+psycopg://user:pw@ep-x.neon.tech/aerocast?sslmode=require"
+    )
+
+
+def test_settings_leaves_an_explicit_driver_alone(clean_env: pytest.MonkeyPatch) -> None:
+    for key, value in REQUIRED_ENV.items():
+        clean_env.setenv(key, value)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url.get_secret_value() == REQUIRED_ENV["DATABASE_URL"]
