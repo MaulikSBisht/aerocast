@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-7-deploy`, last subphase 7.2. PR #6 open
+- **Branch:** `feat/phase-7-deploy`, last subphase 7.3. PR #6 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`); #5 (Phase 6) merged 2026-12-24 (`9c71438`)
-- **Tests:** 773 passing (1 skipped by design)
+- **Tests:** 782 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing until 7.7, which needs your accounts and secrets
-- **Next:** 7.3 (smoke check). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 7.4 (`deploy.yml`). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -615,13 +615,15 @@ Files: `src/aerocast/data/freshness.py` (or a sibling), `src/aerocast/main.py`, 
 Tests (written first): `test_seed_drift_gauges_restores_latest_run`, `test_seed_drift_gauges_without_runs_sets_nothing`, `test_startup_survives_database_down_for_drift_seed`
 Verification: on the local stack, run drift, restart uvicorn; the drift gauges in `/metrics` match psql.
 
-**Done (2026-12-24, this commit):** `data/freshness.py` gains `seed_drift_gauges`, which publishes the latest stored drift run through `record_drift` (PSI, 30-day z, verdict; a null statistic as NaN), leaves the gauges alone when no run is stored, and logs `drift_seed_failed` and returns `False` when the database cannot be read. The lifespan calls it after the freshness seed. Deviation: the real check found that `alembic -x url=postgresql://…` (and a configured `sqlalchemy.url`) bypass `Settings`, so a bare provider URL failed there on the absent psycopg2; production was not affected (Fly's release command reads `DATABASE_URL`, checked in 7.1). The rewrite is now the public `config.psycopg_url`, used by the settings validator and by `alembic/env.py` on every path; `test_psycopg_url_rewrites_only_bare_postgres_schemes` and `test_upgrade_head_accepts_a_bare_postgresql_url` cover it. 8 new tests. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`, everything given a bare `postgresql://` URL): `alembic -x url=postgresql://…` exited 0 at `5d9e3b7a1c42`; ingest 2026-11-19 to 12-18 200, drift 200, 21 drift gauges; after killing and restarting uvicorn the 21 gauges came back and equalled the `drift_runs` row values in psql exactly (they differ from the pre-restart in-process values only by REAL's float32 rounding, e.g. pm25 PSI 0.9163482567 then 0.9163483). With 30 days stored, PSI was not counted and no feature breached. `validate` green (773 passed, 1 skipped), image 336.6 MB.
+**Done (2026-12-24, 71ab004):** `data/freshness.py` gains `seed_drift_gauges`, which publishes the latest stored drift run through `record_drift` (PSI, 30-day z, verdict; a null statistic as NaN), leaves the gauges alone when no run is stored, and logs `drift_seed_failed` and returns `False` when the database cannot be read. The lifespan calls it after the freshness seed. Deviation: the real check found that `alembic -x url=postgresql://…` (and a configured `sqlalchemy.url`) bypass `Settings`, so a bare provider URL failed there on the absent psycopg2; production was not affected (Fly's release command reads `DATABASE_URL`, checked in 7.1). The rewrite is now the public `config.psycopg_url`, used by the settings validator and by `alembic/env.py` on every path; `test_psycopg_url_rewrites_only_bare_postgres_schemes` and `test_upgrade_head_accepts_a_bare_postgresql_url` cover it. 8 new tests. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`, everything given a bare `postgresql://` URL): `alembic -x url=postgresql://…` exited 0 at `5d9e3b7a1c42`; ingest 2026-11-19 to 12-18 200, drift 200, 21 drift gauges; after killing and restarting uvicorn the 21 gauges came back and equalled the `drift_runs` row values in psql exactly (they differ from the pre-restart in-process values only by REAL's float32 rounding, e.g. pm25 PSI 0.9163482567 then 0.9163483). With 30 days stored, PSI was not counted and no feature breached. `validate` green (773 passed, 1 skipped), image 336.6 MB.
 
 ### Phase 7.3: Smoke check (tier 4)
 Goal: `scripts/smoke_check.py --url URL [--manifest PATH] [--timeout 300]` polls `/ready` until 200 within the bound, requires `/model-info` `version` to equal the manifest's `model_version`, and exits non-zero with one reason otherwise.
 Files: `scripts/smoke_check.py`, `tests/unit/test_smoke_check.py`
 Tests (written first): `test_smoke_ready_retries_until_200`, `test_smoke_ready_timeout_exits_nonzero`, `test_smoke_version_mismatch_exits_nonzero`, `test_smoke_success_exits_zero`
 Verification: against the local stack it exits 0; with a wrong manifest it exits 1.
+
+**Done (2026-12-24, this commit):** `scripts/smoke_check.py` (`main(argv) -> int`): `wait_until_ready` polls `/ready` (a connection error or any non-200 is "not yet"; at least one attempt even with a zero timeout) until 200 or the bound, then `served_version` reads `/model-info` `version` and compares it with the manifest's `model_version`, read through `fetch_model.load_manifest`. Exit 0 when ready and serving the pinned model; 1 when not ready in time, `/model-info` fails, or the versions differ, with one `SMOKE CHECK FAILED:` line on stderr; 2 when the manifest cannot be read. A trailing slash on `--url` is dropped. The two smoke acceptance tests join `tests/unit/test_phase7_acceptance.py`. Beyond the planned tests: `test_smoke_model_info_error_exits_nonzero`, `test_smoke_unreadable_manifest_exits_two`, `test_smoke_strips_trailing_slash_from_url`. 9 new tests. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`): against the stack it printed "smoke check passed: http://127.0.0.1:8774 is ready and serves model 1.0.0" and exited 0; with a manifest pinning 9.9.9 it exited 1 with "serves model 1.0.0, but wrong_manifest.json pins 9.9.9"; against a closed port it exited 1 after its 3 s bound with the connection error named.
 
 ### Phase 7.4: `deploy.yml`
 Goal: When `ci` succeeds on `main`, `flyctl deploy --remote-only` runs, then the smoke check against `secrets.AEROCAST_URL`; the workflow fails if the smoke check does. Rollback (`flyctl releases rollback`) is in the runbook.
