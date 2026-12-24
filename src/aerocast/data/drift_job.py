@@ -3,7 +3,7 @@
 Windows end on the latest observed date, so the archive's publication lag
 never counts as empty days. Each feature pools every station's observed values
 (nulls are gaps and are skipped), normalised with the model's scaler and
-clipped to [0, 1] as the model would see them, over 30 and 7 days for z and 90
+clipped to [0, 1] as the model would see them, over 30 and 7 days for z and 365
 days for PSI. The verdicts (``monitor.drift_decision``) are stored one row per
 feature, and the gauges are set once the rows are committed.
 """

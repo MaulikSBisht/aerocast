@@ -81,12 +81,12 @@ def test_drift_response_lists_seven_features_with_reasons(
 def test_drift_windows_count_back_from_latest_observation(
     client: TestClient, isolated_migrated_engine: Engine, registry: ModelRegistry
 ) -> None:
-    """95 days stored: 30 days of 10 stations feed z, 90 days feed PSI, which then counts."""
-    observe_from_baseline(isolated_migrated_engine, registry, days=95)
+    """370 days stored: 30 days of 10 stations feed z, 365 days feed PSI, which then counts."""
+    observe_from_baseline(isolated_migrated_engine, registry, days=370)
 
     pm25 = _results(client.post("/internal/drift", headers=AUTH).json())["pm25"]
 
-    assert (pm25["n_observations"], pm25["psi_observations"]) == (300, 900)
+    assert (pm25["n_observations"], pm25["psi_observations"]) == (300, 3650)
     assert pm25["psi_counted"] is True
 
 
@@ -98,7 +98,7 @@ def test_drift_psi_not_counted_below_volume(
     pm25 = _results(client.post("/internal/drift", headers=AUTH).json())["pm25"]
 
     assert (pm25["psi_observations"], pm25["psi_counted"]) == (600, False)
-    assert "not counted (600 of 810" in pm25["reason"]
+    assert "not counted (600 of 3285" in pm25["reason"]
 
 
 def test_drift_skips_missing_values(

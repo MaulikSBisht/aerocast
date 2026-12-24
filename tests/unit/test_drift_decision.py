@@ -138,5 +138,6 @@ def test_empty_7_day_window_leaves_z_7d_null() -> None:
     assert "z_7d not computed (no observations in the last 7 days)" in result.reason
 
 
-def test_psi_min_observations_is_ninety_percent_of_ninety_days() -> None:
-    assert psi_min_observations(n_stations=10) == 810
+def test_psi_min_observations_is_ninety_percent_of_a_year() -> None:
+    """User decision 2026-12-24: PSI reads a full seasonal cycle."""
+    assert psi_min_observations(n_stations=10) == 3285

@@ -22,11 +22,12 @@ Z_WINDOW_DAYS = 30
 # F7: a short window, so a fresh unit error is not averaged away over 30 days.
 Z_SHORT_WINDOW_DAYS = 7
 # PSI needs volume. The artifact: "One 30-day window ... scores PSI ~4 ... even
-# when nothing is wrong ... Accumulate roughly a season of windows before
-# reading PSI." Its min_observations of 20000 counts overlapping 30-day windows
-# of 300 observations, about 67 windows or 96 distinct days; a season of 90
-# days with at least 90% of station-days observed is the same scale.
-PSI_WINDOW_DAYS = 90
+# when nothing is wrong ... Aggregated over the whole held-out test split PSI
+# is 0.11-0.15." The baseline spans every season, so PSI reads a full year:
+# on 92 days of real data (2026-09-18 to 12-18) a 90-day window breached for
+# pm25, o3 and aqi on season alone, with every z under 0.65 (user decision
+# 2026-12-24). PSI counts only with at least 90% of the year's station-days.
+PSI_WINDOW_DAYS = 365
 PSI_MIN_OBSERVED_SHARE = 0.9
 
 
@@ -54,7 +55,7 @@ def psi_min_observations(n_stations: int) -> int:
         n_stations: Stations feeding the window.
 
     Returns:
-        ``ceil(0.9 * 90 * n_stations)``: 810 for ten stations.
+        ``ceil(0.9 * 365 * n_stations)``: 3285 for ten stations.
     """
     return math.ceil(PSI_MIN_OBSERVED_SHARE * PSI_WINDOW_DAYS * n_stations)
 

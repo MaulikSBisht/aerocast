@@ -183,10 +183,10 @@ class FeatureDriftResponse(BaseModel):
     feature: str
     z_30d: float | None = Field(description="Population-sigma z of the 30-day mean.")
     z_7d: float | None = Field(description="Population-sigma z of the 7-day mean.")
-    psi: float | None = Field(description="PSI over the 90-day window.")
+    psi: float | None = Field(description="PSI over the 365-day window.")
     psi_counted: bool = Field(description="Whether the PSI window had the volume to count.")
     n_observations: int = Field(description="Observed values in the 30-day window.")
-    psi_observations: int = Field(description="Observed values in the 90-day window.")
+    psi_observations: int = Field(description="Observed values in the 365-day window.")
     ks_stat: float | None = Field(description="One-sample KS statistic; information only.")
     ks_pvalue: float | None
     breached: bool
