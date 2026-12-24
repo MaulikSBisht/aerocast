@@ -1,0 +1,54 @@
+name: deploy
+
+# Deploys main to Fly.io once CI has passed on it, then runs the tier 4 smoke
+# check (spec sections 9 and 10). Rollback: `flyctl releases rollback`, see
+# docs/runbook.md.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+# One deploy at a time, and a running one is never cancelled half-way.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy to Fly.io and smoke-check
+    # Only a successful CI run for a push to main; never a pull request's run.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The exact commit CI tested, not whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      # superfly/flyctl-actions 1.5
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be
+
+      - name: Deploy
+        run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install the smoke check's dependencies
+        # Pinned through the runtime lock file, without the model runtime.
+        run: python -m pip install httpx pydantic -c requirements.txt
+
+      - name: Smoke check
+        run: python scripts/smoke_check.py --url "$AEROCAST_URL"
+        env:
+          AEROCAST_URL: ${{ secrets.AEROCAST_URL }}

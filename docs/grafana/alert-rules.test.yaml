@@ -1,0 +1,43 @@
+# Unit tests for alert-rules.yaml: run `promtool test rules alert-rules.test.yaml`
+# from this directory (docs/observability.md).
+rule_files: [alert-rules.yaml]
+evaluation_interval: 1h
+tests:
+  # pm25 breached on two nightly runs (held for 26 h), co breached throughout,
+  # no2 breached once and then cleared.
+  - interval: 1h
+    input_series:
+      - series: 'aerocast_drift_breached{feature="pm25"}'
+        values: '0x5 1x26'
+      - series: 'aerocast_drift_breached{feature="co"}'
+        values: '1x31'
+      - series: 'aerocast_drift_breached{feature="no2"}'
+        values: '0x5 1x23 0x2'
+      - series: 'aerocast_model_info{version="1.0.0",checksum="x"}'
+        values: '1x40'
+      - series: 'aerocast_ingestion_last_success_timestamp'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: AerocastDriftBreached
+        exp_alerts: []
+      - eval_time: 31h
+        alertname: AerocastDriftBreached
+        exp_alerts:
+          - exp_labels: {severity: warning, feature: pm25}
+            exp_annotations:
+              summary: "Drift on pm25 breached on two consecutive daily runs"
+              description: "The feature's recent observations moved away from the training baseline (30- or 7-day z above 3, or a year's PSI above 0.25); the stored drift_runs row says which. CO is left out while model v1 is served: v1's training CO is unreliable (spec section 15), so CO breaches every night. Lift the filter with the v2 model."
+      - eval_time: 35h
+        alertname: AerocastIngestStale
+        exp_alerts: []
+      - eval_time: 37h
+        alertname: AerocastIngestStale
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No successful ingest for more than 36 hours"
+              description: "The nightly ingest has not succeeded since the timestamp shown. Check the daily workflow's `daily-failure` issue and docs/runbook.md."
+      - eval_time: 10h
+        alertname: AerocastNotScraped
+        exp_alerts: []

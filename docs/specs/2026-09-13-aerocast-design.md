@@ -232,7 +232,7 @@ The baseline is computed once from the training split and versioned with the mod
 
 ## 7. Observability
 
-**Metrics** (prometheus-client, exposed at `/metrics`, scraped via Grafana Cloud remote-write):
+**Metrics** (prometheus-client, exposed at `/metrics`). Fly's managed Prometheus scrapes it every 15 s (`fly.toml` `[metrics]`), and Grafana Cloud reads that Prometheus as a data source with a read-only Fly token. There is no remote-write sidecar and no public scrape (decided 2026-12-24; setup in `docs/observability.md`):
 
 - `aerocast_http_requests_total{method,path,status}`
 - `aerocast_http_request_duration_seconds{path}` — histogram
@@ -247,7 +247,19 @@ Added by the 2026-12-19 audit: `aerocast_drift_breached{feature}`, `aerocast_dri
 
 **Logging:** structlog, JSON to stdout, every line carrying `request_id`, `path`, `status`, `duration_ms`. No print statements anywhere.
 
-**Dashboard:** one Grafana board with request rate, p50/p95/p99 latency, error rate, cache hit ratio, inference latency, hours since last successful ingest, and drift PSI per feature.
+**Dashboard:** one Grafana board, `docs/grafana/aerocast-dashboard.json`, with:
+- request rate, error rate and p50/p95/p99 latency on the public routes (`/internal/*` is left out);
+- inference latency and cache hit ratio;
+- hours since the last successful ingest and forecast, and forecast lead days;
+- the served model;
+- forecast refusals by reason and unresolved archive units;
+- drift PSI, z and breached per feature.
+
+**Alerts** (`docs/grafana/alert-rules.yaml`, run in Grafana Cloud, unit-tested with `promtool test rules`):
+- drift breached on two consecutive nightly runs (`min_over_time(aerocast_drift_breached{feature!="co"}[25h]) == 1`; CO is excluded under v1, see section 15);
+- no successful ingest, and no successful forecast, for 36 h;
+- any forecast refusal in the past day;
+- the metrics missing for 15 min.
 
 ---
 
@@ -296,9 +308,11 @@ Coverage gate: 85% on `core/`, `data/`, `monitor/`. No gate on `api/` wiring.
 4. `docker build` and report image size
 5. Alembic up/down against ephemeral Postgres
 
-`.github/workflows/deploy.yml`, on push to `main` after CI passes: build, push, `flyctl deploy`, then tier 4 smoke. Rollback is `flyctl releases rollback`.
+`.github/workflows/deploy.yml` runs when a CI run for a push to `main` succeeds (`workflow_run`). It checks out the commit CI tested and runs `flyctl deploy --remote-only`. Fly builds the image and runs `alembic upgrade head` as the release command. Then tier 4 smoke runs: `scripts/smoke_check.py` waits for `/ready` and compares `/model-info`'s version with `models/manifest.json`. A running deploy is never cancelled. Rollback is `flyctl releases rollback` (`docs/runbook.md`).
 
-`.github/workflows/daily.yml`, cron: calls the three internal endpoints in order, fails loudly if any returns non-2xx.
+`.github/workflows/daily.yml`, cron `0 21 * * *` (02:30 IST) plus manual dispatch, calls the three internal endpoints in order: ingest, then forecast, then drift. Drift still runs when the forecast is refused (for example D14, a dark station). The job fails if any call returns non-2xx. A failing job comments on the one open `daily-failure` issue, or opens it, rather than opening an issue each night.
+
+`.github/workflows/backfill.yml`, manual dispatch, runs `scripts/backfill.py`. It ingests a date range (365 days by default) in chunks of at most 14 days, retrying a failed chunk once, then runs forecast and drift. A new deployment uses it to load the year that drift PSI needs.
 
 Branch protection on `main`: no direct pushes, CI required. Work happens on branches and merges by PR even though it is a solo project. Conventional commits.
 
@@ -358,7 +372,7 @@ Estimated 3–4 weeks part-time.
 These hold for model `v1.0.0`. The v2 retrain (Track B, specified in PLAN.md step U) is meant to remove the first four.
 
 - **Shifted stations.** Seven of the ten slots were trained on a neighbouring station's data, and the service feeds the same IDs so inputs match training (§4). The adjacency matrix uses the slot names' coordinates.
-- **CO input.** Training dropped CO readings above 50, assuming mg/m³, while the source reported µg/m³ for 2019-22, so nine stations kept CO on 12-76 of 2,251 days and the rest was filled in. Only Wazirpur learned real CO.
+- **CO input.** Training dropped CO readings above 50, assuming mg/m³, while the source reported µg/m³ for 2019-22, so nine stations kept CO on 12-76 of 2,251 days and the rest was filled in. Only Wazirpur learned real CO. As a result live CO drifts from the baseline every night, so under v1 the drift alert excludes CO (decided 2026-12-24). CO drift is still computed, stored, gauged and shown on the dashboard, and the filter is removed when v2 is served.
 - **Unsupported metrics.** The training data has no rows from 2022 (most stations) to 2025-02-17, and training filled those days with seasonal means from other years before the split. The validation split holds no observed day and the test split 11, so the published error measures fit to the fill, not forecasting skill. Only 17-30% of each station's days were observed.
 - **No baseline.** The published error has no persistence or climatology comparison. Live accuracy is reported only next to a persistence baseline, on non-imputed days.
 - **AQI method.** The AQI is CPCB-style, from daily means of PM2.5, PM10, NO2, SO2 and O3. It is not the official CPCB index.

@@ -3,6 +3,7 @@
 The database URL is a secret, so it is never written into alembic.ini. It is
 resolved, in order, from an ``-x url=`` argument, then the config set by a
 caller such as the test suite, then ``DATABASE_URL`` via application settings.
+A provider's bare ``postgresql://`` URL is pointed at psycopg 3 on every path.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from aerocast.config import get_settings
+from aerocast.config import get_settings, psycopg_url
 from aerocast.db.models import Base
 
 config = context.config
@@ -29,11 +30,11 @@ def _database_url() -> str:
     """
     override = context.get_x_argument(as_dictionary=True).get("url")
     if override:
-        return str(override)
+        return psycopg_url(str(override))
 
     configured = config.get_main_option("sqlalchemy.url")
     if configured:
-        return configured
+        return psycopg_url(configured)
 
     settings = get_settings()
     url = settings.database_url.get_secret_value()

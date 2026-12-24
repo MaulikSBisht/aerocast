@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-6-drift`, Phase 6 complete (gate passed 2026-12-24). PR #5 open with 6.1-6.5 and the gate, awaiting merge approval
-- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`)
-- **Tests:** 752 passing (1 skipped by design)
+- **Branch:** `feat/phase-7-deploy`, last subphase 7.6. PR #6 open
+- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`); #5 (Phase 6) merged 2026-12-24 (`9c71438`)
+- **Tests:** 815 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
-- **Blocked:** nothing. Open for Phase 7: under v1, CO breaches on PSI every night (F1), so the spec §6 alert would fire permanently for CO; how the alert treats it is the user's call
-- **Next:** merge PR #5 (with approval), then plan Phase 7. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Blocked:** nothing until 7.7, which needs your accounts and secrets
+- **Next:** 7.7 (go live). It needs your accounts and secrets first; the list is under 7.7. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -581,76 +581,106 @@ Done when: tests green, all 4 acceptance tests green, and the phase gate passes
 
 ## Phase 7 — Deploy (branch `feat/phase-7-deploy`)
 
-**Carried from Phase 6 (2026-12-24):** (1) PSI counts only with a year of observations (refinement 8), so a new deployment backfills 365 days with four `POST /internal/ingest` calls of at most 92 days (about 7 minutes each against the live archive) before drift's PSI can breach; (2) under v1, CO breaches on PSI every night (2.35 on the gate's real year, F1), so the spec §6 alert ("any feature breaches on two consecutive runs") would fire permanently for CO; how the alert treats CO is for the user to decide when Phase 7 is planned.
+**Carried from Phase 6 (2026-12-24):** (1) PSI counts only with a year of observations (refinement 8), so a new deployment backfills 365 days with four `POST /internal/ingest` calls of at most 92 days (about 7 minutes each against the live archive) before drift's PSI can breach; (2) under v1, CO breaches on PSI every night (2.35 on the gate's real year, F1), so the spec §6 alert ("any feature breaches on two consecutive runs") would fire permanently for CO; how the alert treats CO is for the user to decide when Phase 7 is planned (decided: excluded under v1, refinement 1 below).
 
 **Spec gate:** the live URL responds, the dashboard is populated, the cron runs.
+
+**Refined 2026-12-24, before starting (against `135b9e0`; PR #5 merged as `9c71438`), with two user decisions:**
+1. **User:** under v1 the drift alert rule filters `feature!="co"`; CO's drift is still stored, gauged and on the dashboard, and the exclusion is a known limitation lifted at v2. No code change.
+2. **User (Q1):** metrics reach Grafana Cloud through Fly's managed Prometheus: fly.toml's `[metrics]` block makes Fly scrape `/metrics`, and Grafana Cloud reads Fly's Prometheus API as a data source with a read-only Fly token. No sidecar, no public scrape job.
+3. `DATABASE_URL` accepts the bare `postgresql://` / `postgres://` that managed providers hand out and rewrites it to `postgresql+psycopg://` (SQLAlchemy would otherwise pick the absent psycopg2).
+4. Drift gauges are reseeded at startup from the latest stored drift run, as the freshness gauges are (5.3), so a deploy does not blank them and the two-run alert sees continuity.
+5. The daily job runs drift even when the forecast is refused (D14), fails the job if any call failed, and keeps one open `daily-failure` issue per outage. A `backfill.yml` with `scripts/backfill.py` ingests long ranges in 14-day chunks (a silent 7-minute request is risky behind Fly's proxy) and is how a new deployment gets the year PSI needs.
+6. The 6 acceptance tests were written first and confirmed failing; each joins `tests/unit/test_phase7_acceptance.py` in the subphase that makes it pass, so every commit keeps CI and `validate` green.
 
 **Phase acceptance tests** (`tests/unit/test_phase7_acceptance.py`):
 - `test_phase7_smoke_check_passes_when_live_version_matches_manifest` (respx)
 - `test_phase7_smoke_check_fails_on_version_mismatch`
 - `test_phase7_daily_workflow_calls_ingest_forecast_drift_in_order`
 - `test_phase7_fly_config_runs_migrations_and_checks_health`
+- `test_phase7_drift_alert_excludes_co_under_v1`
+- `test_phase7_backfill_covers_a_year_in_short_chunks`
 
-Adds `pyyaml` to the dev dependencies, so the workflow-structure tests can parse YAML.
+### Phase 7.1: Production settings and `fly.toml`
+Goal: The image runs on Fly as one always-on 256 MB shared-cpu machine in `bom`, migrating with `alembic upgrade head` as its release command, checked on `/health`, scraped on `/metrics`, and accepting a provider's bare Postgres URL.
+Files: `src/aerocast/config.py`, `fly.toml`, `tests/unit/test_config.py`, `tests/unit/test_fly_config.py`
+Tests (written first): `test_settings_rewrites_plain_postgresql_url_to_psycopg`, `test_settings_keeps_query_string_when_rewriting`, `test_fly_release_command_is_alembic_upgrade_head`, `test_fly_internal_port_matches_dockerfile`, `test_fly_health_check_path_is_health`, `test_fly_env_contains_no_secret_names`, `test_fly_min_machines_running_is_one`, `test_fly_metrics_block_scrapes_metrics_path`
+Verification: the built image, given a bare `postgresql://` URL, runs the release command and serves `/ready` 200 against throwaway Postgres and Redis; `flyctl config validate` once you are logged in (7.7).
 
-### Phase 7.1: `fly.toml`
-Goal: A single always-on 256 MB shared-cpu machine in `bom` (Mumbai) running `alembic upgrade head` as its release command, with a `/health` check and `[metrics]` scraping configured.
-Files: `fly.toml`, `tests/unit/test_fly_config.py`
-Tests (written first):
-- `test_fly_release_command_is_alembic_upgrade_head`
-- `test_fly_internal_port_matches_dockerfile`
-- `test_fly_health_check_path_is_health`
-- `test_fly_env_contains_no_secret_names`
-- `test_fly_min_machines_running_is_one`
+**Done (2026-12-24, 073fa24):** `Settings.database_url` rewrites a bare `postgresql://` or `postgres://` URL to `postgresql+psycopg://`, query string kept, an explicit driver left alone. `fly.toml`: app `aerocast` (provisional until 7.7), region `bom`, release command `alembic upgrade head`, non-secret env (`ENVIRONMENT=production`, `LOG_LEVEL=INFO`, `MODEL_RELEASE_TAG=model-v1.0.0`, `CLIENT_IP_HEADER=Fly-Client-IP`), `[http_service]` on 8000 with `force_https`, `auto_stop_machines = "off"`, `min_machines_running = 1` and a `GET /health` check, `[metrics]` on 8000 `/metrics`, one shared-cpu-1x 256 MB VM. The first acceptance test, `test_phase7_fly_config_runs_migrations_and_checks_health`, joins `tests/unit/test_phase7_acceptance.py`. Beyond the planned tests: `test_settings_leaves_an_explicit_driver_alone`, `test_fly_trusts_the_fly_client_ip_header`, `test_fly_model_release_matches_manifest`. 13 new tests. Real check: the built image on a private Docker network with throwaway `postgres:16-alpine` and `redis:7-alpine`, given `DATABASE_URL=postgresql://…?sslmode=disable`: `alembic upgrade head` (the release command) exited 0 and left `alembic_version` at `5d9e3b7a1c42` with 6 tables; the app served `/ready` `{"model":true,"database":true,"cache":true}` and `/model-info` version 1.0.0, at 97.9 MiB resident; the database password did not appear in its logs. `validate` green (765 passed, 1 skipped), image 336.6 MB. `flyctl config validate` waits for your Fly login (7.7).
 
-Verification: `flyctl config validate`, which you need to run once you've logged in.
+### Phase 7.2: Drift gauges survive a restart
+Goal: Startup reseeds the drift gauges from the latest stored drift run, beside the freshness reseed, and survives a database that is down.
+Files: `src/aerocast/data/freshness.py` (or a sibling), `src/aerocast/main.py`, tests
+Tests (written first): `test_seed_drift_gauges_restores_latest_run`, `test_seed_drift_gauges_without_runs_sets_nothing`, `test_startup_survives_database_down_for_drift_seed`
+Verification: on the local stack, run drift, restart uvicorn; the drift gauges in `/metrics` match psql.
 
-### Phase 7.2: Smoke-check script (tier 4)
-Goal: `scripts/smoke_check.py --url` polls `/ready` until it returns 200 (bounded time), compares `/model-info` `version` with `models/manifest.json`, and exits non-zero on a mismatch.
+**Done (2026-12-24, 71ab004):** `data/freshness.py` gains `seed_drift_gauges`, which publishes the latest stored drift run through `record_drift` (PSI, 30-day z, verdict; a null statistic as NaN), leaves the gauges alone when no run is stored, and logs `drift_seed_failed` and returns `False` when the database cannot be read. The lifespan calls it after the freshness seed. Deviation: the real check found that `alembic -x url=postgresql://…` (and a configured `sqlalchemy.url`) bypass `Settings`, so a bare provider URL failed there on the absent psycopg2; production was not affected (Fly's release command reads `DATABASE_URL`, checked in 7.1). The rewrite is now the public `config.psycopg_url`, used by the settings validator and by `alembic/env.py` on every path; `test_psycopg_url_rewrites_only_bare_postgres_schemes` and `test_upgrade_head_accepts_a_bare_postgresql_url` cover it. 8 new tests. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`, everything given a bare `postgresql://` URL): `alembic -x url=postgresql://…` exited 0 at `5d9e3b7a1c42`; ingest 2026-11-19 to 12-18 200, drift 200, 21 drift gauges; after killing and restarting uvicorn the 21 gauges came back and equalled the `drift_runs` row values in psql exactly (they differ from the pre-restart in-process values only by REAL's float32 rounding, e.g. pm25 PSI 0.9163482567 then 0.9163483). With 30 days stored, PSI was not counted and no feature breached. `validate` green (773 passed, 1 skipped), image 336.6 MB.
+
+### Phase 7.3: Smoke check (tier 4)
+Goal: `scripts/smoke_check.py --url URL [--manifest PATH] [--timeout 300]` polls `/ready` until 200 within the bound, requires `/model-info` `version` to equal the manifest's `model_version`, and exits non-zero with one reason otherwise.
 Files: `scripts/smoke_check.py`, `tests/unit/test_smoke_check.py`
-Tests (written first):
-- `test_smoke_ready_retries_until_200`
-- `test_smoke_ready_timeout_exits_nonzero`
-- `test_smoke_version_mismatch_exits_nonzero`
-- `test_smoke_success_exits_zero`
+Tests (written first): `test_smoke_ready_retries_until_200`, `test_smoke_ready_timeout_exits_nonzero`, `test_smoke_version_mismatch_exits_nonzero`, `test_smoke_success_exits_zero`
+Verification: against the local stack it exits 0; with a wrong manifest it exits 1.
 
-Verification: run it against the local stack. It exits 0.
+**Done (2026-12-24, d7c06db):** `scripts/smoke_check.py` (`main(argv) -> int`): `wait_until_ready` polls `/ready` (a connection error or any non-200 is "not yet"; at least one attempt even with a zero timeout) until 200 or the bound, then `served_version` reads `/model-info` `version` and compares it with the manifest's `model_version`, read through `fetch_model.load_manifest`. Exit 0 when ready and serving the pinned model; 1 when not ready in time, `/model-info` fails, or the versions differ, with one `SMOKE CHECK FAILED:` line on stderr; 2 when the manifest cannot be read. A trailing slash on `--url` is dropped. The two smoke acceptance tests join `tests/unit/test_phase7_acceptance.py`. Beyond the planned tests: `test_smoke_model_info_error_exits_nonzero`, `test_smoke_unreadable_manifest_exits_two`, `test_smoke_strips_trailing_slash_from_url`. 9 new tests. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`): against the stack it printed "smoke check passed: http://127.0.0.1:8774 is ready and serves model 1.0.0" and exited 0; with a manifest pinning 9.9.9 it exited 1 with "serves model 1.0.0, but wrong_manifest.json pins 9.9.9"; against a closed port it exited 1 after its 3 s bound with the connection error named.
 
-### Phase 7.3: `deploy.yml`
-Goal: When CI succeeds on `main`, `flyctl deploy --remote-only` runs, then the smoke check, and the workflow fails if the smoke check fails. The rollback command is documented.
+### Phase 7.4: `deploy.yml`
+Goal: When `ci` succeeds on `main`, `flyctl deploy --remote-only` runs, then the smoke check against `secrets.AEROCAST_URL`; the workflow fails if the smoke check does. Rollback (`flyctl releases rollback`) is in the runbook.
 Files: `.github/workflows/deploy.yml`, `tests/unit/test_workflows.py`
-Tests (written first):
-- `test_deploy_triggers_only_on_ci_success_on_main`
-- `test_deploy_runs_smoke_check_after_flyctl_deploy`
-- `test_deploy_uses_secrets_not_literals`
+Tests (written first): `test_deploy_triggers_only_on_ci_success_on_main`, `test_deploy_runs_smoke_check_after_flyctl_deploy`, `test_deploy_uses_secrets_not_literals`
 
-### Phase 7.4: `daily.yml`
-**Amended (audit 2026-12-19, F11):** an `if: failure()` step opens a GitHub issue.
-Goal: A cron at `0 21 * * *` (02:30 IST) plus `workflow_dispatch`, calling the three internal endpoints in sequence with `curl --fail-with-body`. The ingest call sends no range, so its 7-day lookback picks up late archive files.
-Files: `.github/workflows/daily.yml`, `tests/unit/test_workflows.py`
-Tests (written first):
-- `test_daily_cron_is_0230_ist`
-- `test_daily_steps_ingest_forecast_drift_in_order`
-- `test_daily_uses_bearer_secret`
+**Done (2026-12-24, a8bb3f9):** `.github/workflows/deploy.yml`: triggered only by `workflow_run` of `ci` (completed, branch `main`), and the job runs only when that run succeeded for a push, never for a pull request's run; concurrency group `deploy` that never cancels a running deploy; `contents: read`. Steps: checkout of `workflow_run.head_sha` (the commit CI tested), `superfly/flyctl-actions/setup-flyctl` pinned to tag 1.5's commit `fc53c09`, `flyctl deploy --remote-only` with `FLY_API_TOKEN` from secrets, then Python 3.12, `pip install httpx pydantic -c requirements.txt` (the smoke check's two dependencies, pinned by the lock file, without onnxruntime), and `scripts/smoke_check.py --url "$AEROCAST_URL"` from secrets. New `tests/unit/test_workflows.py`; beyond the planned tests: `test_deploy_checks_out_the_commit_ci_tested`, `test_deploy_never_cancels_a_running_deploy`, `test_third_party_actions_are_pinned_to_a_commit`. 6 new tests. Real check: `rhysd/actionlint` over `.github/workflows/` exited 0 with no findings; the smoke step's install, rehearsed in a clean Python 3.12 venv, resolved httpx 0.28.1 and pydantic 2.13.5 and ran the script (exit 1 against a closed port, as it should). The deploy itself runs once PR #6 merges and the secrets exist (7.7).
 
-### Phase 7.5: Grafana Cloud wiring + dashboard
+### Phase 7.5: `daily.yml` and `backfill.yml`
+**Amended (audit 2026-12-19, F11):** a failure opens a GitHub issue (refined: one open issue per outage).
+Goal: A cron at `0 21 * * *` (02:30 IST) plus `workflow_dispatch` calls ingest (no body, so the 7-day lookback catches late files), forecast, then drift (even after a refused forecast), with `curl --fail-with-body`; the job fails if any call failed. `backfill.yml` runs `scripts/backfill.py` over a range in chunks of at most 14 days, then forecast (a refusal is reported, not fatal), then drift, retrying a failed chunk once.
+Files: `.github/workflows/daily.yml`, `.github/workflows/backfill.yml`, `scripts/backfill.py`, `tests/unit/test_workflows.py`, `tests/unit/test_backfill.py`
+Tests (written first): `test_daily_cron_is_0230_ist`, `test_daily_steps_ingest_forecast_drift_in_order`, `test_daily_drift_runs_after_a_refused_forecast`, `test_daily_uses_bearer_secret`, `test_daily_failure_reuses_one_open_issue`, `test_chunks_cover_range_exactly_once`, `test_chunk_never_exceeds_ingest_max_days`, `test_backfill_calls_ingest_then_forecast_then_drift`, `test_backfill_reports_refused_forecast_and_still_runs_drift`, `test_backfill_retries_a_failed_chunk_once`
+Verification: `scripts/backfill.py` against the local stack for 60 days in 14-day chunks; every chunk 200, then drift 200.
+
+**Done (2026-12-24, 790b088):** `.github/workflows/daily.yml`: cron `0 21 * * *` plus `workflow_dispatch`, concurrency `daily` (never cancelled), `issues: write`; `AEROCAST_URL` and `INTERNAL_TOKEN` from secrets in the job env; ingest (no body), forecast (`continue-on-error`) and drift (`continue-on-error`, no `if`, so it runs whenever ingest succeeded), each `curl --fail-with-body` with a bound; a step that fails the job when forecast or drift failed; and under `failure()` one step that ensures the `daily-failure` label, comments on the open `daily-failure` issue if there is one and otherwise opens it. `.github/workflows/backfill.yml` (`workflow_dispatch`, inputs `days` 365, `end` blank, `chunk_days` 14, passed through env, never inline into the script) installs only httpx (pinned by `requirements.txt`) and runs `scripts/backfill.py`. `scripts/backfill.py`: `chunks` (consecutive inclusive spans, 1 to 92 days), `default_end` (`INGEST_LAG_DAYS` before today, IST), `run_backfill` (each chunk retried once, `BackfillError` after a second failure with nothing after it attempted; then forecast, a 422 refusal reported not fatal; then drift) and `main` (token only from `INTERNAL_TOKEN`; exit 0, 1, or 2 for bad arguments or no token). The daily and backfill acceptance tests join `tests/unit/test_phase7_acceptance.py` (5 of 6 now). Beyond the planned tests: `test_backfill_workflow_runs_the_script_from_dispatch_inputs`, `test_chunks_single_day`, `test_backfill_stops_when_a_chunk_fails_twice`, `test_backfill_drift_failure_is_not_ok`, `test_main_requires_the_token_from_the_environment`, `test_main_sends_the_bearer_token_and_exits_zero`, `test_default_end_is_the_lag_before_today_ist`. 19 new tests. `validate` green (807 passed, 1 skipped), image 336.6 MB. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`): `backfill.py --days 60 --end 2026-12-18 --chunk-days 14` ran 5 chunks (110-140 rows each, 566 in all, 34 station-days without a file), forecast 201, drift 200, exit 0, in 3 min 58 s; then `daily.yml`'s own three `run` lines, extracted from the YAML and run with bash against the same stack: ingest exit 0 over 2026-12-14..12-20 (no body, so today minus 4), forecast curl exit 22 on 422 `insufficient_data` naming "station 3 dwarka_sector8 (Indirapuram, Ghaziabad - UPPCB, location 6924): 5 imputed days", drift exit 0 (200). The issue step was not rehearsed, as it would open a real issue on the repo; it runs at 7.7. `rhysd/actionlint` exited 0 on all four workflows.
+
+### Phase 7.6: Grafana dashboard, alerts, runbook
 **Amended (audit 2026-12-19, F11):** dead-man alerts when `time() - aerocast_ingestion_last_success_timestamp > 36h`, and the same for forecast. `docs/runbook.md` covers the Neon restore window, re-ingest from the archive as recovery, and rollback.
-Goal: Grafana Cloud receives the metrics, and a committed dashboard has the panels from spec §7 plus drift PSI, z and breach per feature, with an alert on two breaches in a row.
-Files: `docs/observability.md`, `docs/grafana/aerocast-dashboard.json`, and possibly config depending on how metrics are collected (open question Q1)
-Tests: `test_dashboard_json_references_only_defined_metric_names` cross-checks against `monitor/metrics.py`
+Goal: `docs/observability.md` (Fly Prometheus as a Grafana Cloud data source, importing the board and rules, what each means), `docs/grafana/aerocast-dashboard.json` (spec §7 panels plus guard refusals, unresolved units, lead days, and drift PSI, z and breached per feature), `docs/grafana/alert-rules.yaml` (drift `min_over_time(aerocast_drift_breached{feature!="co"}[25h]) == 1`, the two dead-man rules, guard refusals), `docs/runbook.md` (deploy, rollback, secrets and the URL scheme, the first-deploy 365-day backfill, Neon restore, re-ingest, the daily-failure issue and D14). Spec §7, §10 and §15 updated.
+Tests (written first): `test_dashboard_references_only_defined_metric_names`, `test_alert_rules_reference_only_defined_metric_names`, `test_drift_alert_excludes_co_under_v1`
 
-### Phase 7.6: Go live ⛔ user actions
-Goal: The service is live on Fly, backed by Neon and Upstash, with the cron running.
-**You'll need to:** provision Neon and Upstash, run `fly auth login` / `fly apps create`, `fly secrets set` the 4 secrets, add the GitHub secrets (`FLY_API_TOKEN`, `INTERNAL_TOKEN`, `AEROCAST_URL`), and turn on branch protection on `main`.
-**Verification:**
-- The live `/ready` returns 200.
-- `smoke_check.py` against the live URL exits 0.
-- A backfill ingest of 40 days on live, then forecast, then drift, all succeed.
-- `gh workflow run daily.yml` goes green.
-- The next scheduled cron run goes green.
-- The dashboard shows data: you send a screenshot, or I check the Grafana API.
+**Done (2026-12-24, this commit):** `docs/grafana/aerocast-dashboard.json`, 13 panels on one importable `DS_PROMETHEUS` input:
+- request rate by route;
+- error rate (`or vector(0)`, so 0 rather than "No data");
+- p50/p95/p99 latency on public routes only (`path!~"/internal/.*"`; the minutes-long nightly calls put p99 at the 10 s top bucket in the first run);
+- inference latency and cache hit ratio;
+- hours since the last ingest and forecast, and forecast lead days;
+- the served model;
+- refusals by reason and unresolved units;
+- drift PSI, z and breached.
 
-**Phase 7 gate:** the 4 acceptance tests, suite and `validate` green, plus every 7.6 verification above. Then PROGRESS, push, PR.
+`docs/grafana/alert-rules.yaml` (Prometheus rule format, 5 rules):
+- drift `min_over_time(aerocast_drift_breached{feature!="co"}[25h]) == 1`, whose annotation says why CO is left out;
+- ingest and forecast dead-man rules at `> 36 * 3600`;
+- input-guard refusals in a day;
+- `absent(aerocast_model_info)` for 15 min.
+
+`docs/grafana/alert-rules.test.yaml` is a `promtool test rules` suite.
+
+`docs/observability.md` covers the flow; the Fly data source (`https://api.fly.io/prometheus/<org>/`, header `Authorization: FlyV1 <fly tokens create readonly>`, from Fly's docs, which also give a 15 s scrape and about 15 days' retention); importing the board and rules; and a table each for panels and alerts. `docs/runbook.md` covers secrets, deploy, rollback (including migrations), the first-deploy 365-day backfill, the nightly job and `daily-failure` issue, D14 refusals, stale ingest, drift alerts, OOM, Neon cold start, and recovery by re-ingest plus Neon point-in-time restore. Spec §7 (metrics path, dashboard, alerts), §10 (deploy, daily and backfill as built) and §15 are updated. In §15 the CO-alert note sits inside the existing "CO input" bullet, because `test_known_limitations_mirror_spec_section_15_in_order` ties §15's bullets to the six limitations `/model-info` serves.
+
+Tests: `tests/unit/test_observability_config.py` checks every metric and label in the board and rules against `metrics.LABELS` (plus Fly's labels and `le`). Beyond the planned tests: `test_dashboard_shows_every_metric`, `test_dashboard_uses_an_importable_datasource_input`, `test_dead_man_alerts_fire_after_36_hours`, `test_every_alert_has_a_summary_and_severity`. The CO acceptance test completes `test_phase7_acceptance.py` (6 of 6). 8 new tests.
+
+Real check: the built image plus `postgres:16-alpine`, `redis:7-alpine`, `prom/prometheus` (scraping every 5 s with the rules loaded) and `grafana/grafana` on one Docker network, with a 30-day backfill and repeated reads.
+- Every dashboard query returned series in Prometheus: 9 routes, 7 drift features, cache hit ratio 1 after 40 reads, error rate 0, public p99 9.8 ms.
+- All 5 rules were healthy and inactive.
+- The board imported through Grafana's API (`/d/aerocast/aerocast`), and all 13 panels returned frames through Grafana's `/api/ds/query` with no errors.
+- `promtool check rules` found 5 rules. `promtool test rules` passed: CO breaching throughout does not fire, pm25 breached on two runs fires with the exact annotations, a single no2 breach does not, and the ingest dead-man rule is quiet at 35 h and fires at 37 h.
+
+Not covered: a counter born at a non-zero value reads NaN under `rate` until its next increment, as Prometheus always does. This was seen once on the cache ratio right after startup.
+
+### Phase 7.7: Go live ⛔ user actions
+**You'll need to:** create Fly, Neon (Postgres 16, region nearest `bom`), Upstash Redis and Grafana Cloud accounts; `fly auth login`, `fly apps create <name>`; `fly secrets set DATABASE_URL REDIS_URL INTERNAL_TOKEN` (Upstash's URL is `rediss://`); add GitHub secrets `FLY_API_TOKEN` (`fly tokens create deploy`), `INTERNAL_TOKEN`, `AEROCAST_URL`; turn on branch protection on `main` requiring CI; in Grafana, add the data source and import the dashboard and rules.
+**Then I:** `flyctl config validate`; first deploy (via `deploy.yml`, or `flyctl deploy`); smoke check against the live URL; `backfill.yml` for 365 days ending `INGEST_LAG_DAYS` before today; `gh workflow run daily.yml`.
+
+**Phase 7 gate:** the 6 acceptance tests, suite and `validate` green; live `/ready` 200 and `smoke_check.py` exits 0; backfill of 365 days completes and drift returns 200 with 7 rows and PSI counted; forecast 201, or while slot 3 is dark the D14 422 naming it, stored as a failed run (reported as measured); `daily.yml` dispatch runs all three calls (green if the forecast succeeds, red with one `daily-failure` issue if D14 refuses); the next scheduled cron runs; the dashboard shows live data (your screenshot, or the Fly Prometheus API with a read-only token). Then PROGRESS, push, PR.
 
 ---
 
