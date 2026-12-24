@@ -78,3 +78,21 @@ def test_phase7_backfill_covers_a_year_in_short_chunks() -> None:
     assert spans[0][0] == start and spans[-1][1] == end
     assert all((last - first).days + 1 <= 14 for first, last in spans)
     assert all(b[0] == a[1] + timedelta(days=1) for a, b in pairwise(spans))
+
+
+def _exprs(node: Any) -> Iterator[str]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "expr" and isinstance(value, str):
+                yield value
+            yield from _exprs(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _exprs(item)
+
+
+def test_phase7_drift_alert_excludes_co_under_v1() -> None:
+    rules = yaml.safe_load((ROOT / "docs" / "grafana" / "alert-rules.yaml").read_text("utf-8"))
+    drift = [expr for expr in _exprs(rules) if "aerocast_drift_breached" in expr]
+
+    assert drift == ['min_over_time(aerocast_drift_breached{feature!="co"}[25h]) == 1']

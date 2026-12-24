@@ -1,0 +1,66 @@
+# aerocast alert rules (PLAN.md 7.6), in Prometheus rule format.
+#
+# Fly's managed Prometheus has no alerting of its own, so these run in Grafana
+# Cloud against the Fly data source; docs/observability.md shows how to create
+# them. Checked with `promtool check rules` (docs/observability.md).
+groups:
+  - name: aerocast
+    rules:
+      - alert: AerocastDriftBreached
+        # The gauge holds the last run's verdict until the next nightly run, so
+        # a value of 1 throughout 25 hours spans two consecutive runs (spec
+        # section 6). Startup reseeds it from the database (PLAN.md 7.2).
+        expr: min_over_time(aerocast_drift_breached{feature!="co"}[25h]) == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "Drift on {{ $labels.feature }} breached on two consecutive daily runs"
+          description: >-
+            The feature's recent observations moved away from the training
+            baseline (30- or 7-day z above 3, or a year's PSI above 0.25); the
+            stored drift_runs row says which. CO is left out while model v1 is
+            served: v1's training CO is unreliable (spec section 15), so CO
+            breaches every night. Lift the filter with the v2 model.
+
+      - alert: AerocastIngestStale
+        expr: time() - aerocast_ingestion_last_success_timestamp > 36 * 3600
+        labels:
+          severity: critical
+        annotations:
+          summary: "No successful ingest for more than 36 hours"
+          description: >-
+            The nightly ingest has not succeeded since the timestamp shown. Check
+            the daily workflow's `daily-failure` issue and docs/runbook.md.
+
+      - alert: AerocastForecastStale
+        expr: time() - aerocast_forecast_last_success_timestamp > 36 * 3600
+        labels:
+          severity: critical
+        annotations:
+          summary: "No successful forecast for more than 36 hours"
+          description: >-
+            Forecasts are being refused or failing. A refusal stores its reason
+            in forecast_runs; while a station is dark (D14) this fires until it
+            returns. See docs/runbook.md.
+
+      - alert: AerocastInputGuardRefusals
+        expr: increase(aerocast_input_guard_failures_total[1d]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A forecast was refused: {{ $labels.reason }}"
+          description: >-
+            The forecast job refused its window in the last day (a too-sparse
+            station, or a likely unit or scale error). The failed run's
+            failure_detail names the cause.
+
+      - alert: AerocastNotScraped
+        expr: absent(aerocast_model_info)
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "aerocast metrics are missing"
+          description: >-
+            Fly's Prometheus has no aerocast series: the machine is down or its
+            /metrics endpoint is not being scraped.

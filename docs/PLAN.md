@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-7-deploy`, last subphase 7.5. PR #6 open
+- **Branch:** `feat/phase-7-deploy`, last subphase 7.6. PR #6 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`); #5 (Phase 6) merged 2026-12-24 (`9c71438`)
-- **Tests:** 807 passing (1 skipped by design)
+- **Tests:** 815 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing until 7.7, which needs your accounts and secrets
-- **Next:** 7.6 (Grafana dashboard, alerts, runbook). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 7.7 (go live). It needs your accounts and secrets first; the list is under 7.7. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -639,12 +639,42 @@ Files: `.github/workflows/daily.yml`, `.github/workflows/backfill.yml`, `scripts
 Tests (written first): `test_daily_cron_is_0230_ist`, `test_daily_steps_ingest_forecast_drift_in_order`, `test_daily_drift_runs_after_a_refused_forecast`, `test_daily_uses_bearer_secret`, `test_daily_failure_reuses_one_open_issue`, `test_chunks_cover_range_exactly_once`, `test_chunk_never_exceeds_ingest_max_days`, `test_backfill_calls_ingest_then_forecast_then_drift`, `test_backfill_reports_refused_forecast_and_still_runs_drift`, `test_backfill_retries_a_failed_chunk_once`
 Verification: `scripts/backfill.py` against the local stack for 60 days in 14-day chunks; every chunk 200, then drift 200.
 
-**Done (2026-12-24, this commit):** `.github/workflows/daily.yml`: cron `0 21 * * *` plus `workflow_dispatch`, concurrency `daily` (never cancelled), `issues: write`; `AEROCAST_URL` and `INTERNAL_TOKEN` from secrets in the job env; ingest (no body), forecast (`continue-on-error`) and drift (`continue-on-error`, no `if`, so it runs whenever ingest succeeded), each `curl --fail-with-body` with a bound; a step that fails the job when forecast or drift failed; and under `failure()` one step that ensures the `daily-failure` label, comments on the open `daily-failure` issue if there is one and otherwise opens it. `.github/workflows/backfill.yml` (`workflow_dispatch`, inputs `days` 365, `end` blank, `chunk_days` 14, passed through env, never inline into the script) installs only httpx (pinned by `requirements.txt`) and runs `scripts/backfill.py`. `scripts/backfill.py`: `chunks` (consecutive inclusive spans, 1 to 92 days), `default_end` (`INGEST_LAG_DAYS` before today, IST), `run_backfill` (each chunk retried once, `BackfillError` after a second failure with nothing after it attempted; then forecast, a 422 refusal reported not fatal; then drift) and `main` (token only from `INTERNAL_TOKEN`; exit 0, 1, or 2 for bad arguments or no token). The daily and backfill acceptance tests join `tests/unit/test_phase7_acceptance.py` (5 of 6 now). Beyond the planned tests: `test_backfill_workflow_runs_the_script_from_dispatch_inputs`, `test_chunks_single_day`, `test_backfill_stops_when_a_chunk_fails_twice`, `test_backfill_drift_failure_is_not_ok`, `test_main_requires_the_token_from_the_environment`, `test_main_sends_the_bearer_token_and_exits_zero`, `test_default_end_is_the_lag_before_today_ist`. 19 new tests. `validate` green (807 passed, 1 skipped), image 336.6 MB. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`): `backfill.py --days 60 --end 2026-12-18 --chunk-days 14` ran 5 chunks (110-140 rows each, 566 in all, 34 station-days without a file), forecast 201, drift 200, exit 0, in 3 min 58 s; then `daily.yml`'s own three `run` lines, extracted from the YAML and run with bash against the same stack: ingest exit 0 over 2026-12-14..12-20 (no body, so today minus 4), forecast curl exit 22 on 422 `insufficient_data` naming "station 3 dwarka_sector8 (Indirapuram, Ghaziabad - UPPCB, location 6924): 5 imputed days", drift exit 0 (200). The issue step was not rehearsed, as it would open a real issue on the repo; it runs at 7.7. `rhysd/actionlint` exited 0 on all four workflows.
+**Done (2026-12-24, 790b088):** `.github/workflows/daily.yml`: cron `0 21 * * *` plus `workflow_dispatch`, concurrency `daily` (never cancelled), `issues: write`; `AEROCAST_URL` and `INTERNAL_TOKEN` from secrets in the job env; ingest (no body), forecast (`continue-on-error`) and drift (`continue-on-error`, no `if`, so it runs whenever ingest succeeded), each `curl --fail-with-body` with a bound; a step that fails the job when forecast or drift failed; and under `failure()` one step that ensures the `daily-failure` label, comments on the open `daily-failure` issue if there is one and otherwise opens it. `.github/workflows/backfill.yml` (`workflow_dispatch`, inputs `days` 365, `end` blank, `chunk_days` 14, passed through env, never inline into the script) installs only httpx (pinned by `requirements.txt`) and runs `scripts/backfill.py`. `scripts/backfill.py`: `chunks` (consecutive inclusive spans, 1 to 92 days), `default_end` (`INGEST_LAG_DAYS` before today, IST), `run_backfill` (each chunk retried once, `BackfillError` after a second failure with nothing after it attempted; then forecast, a 422 refusal reported not fatal; then drift) and `main` (token only from `INTERNAL_TOKEN`; exit 0, 1, or 2 for bad arguments or no token). The daily and backfill acceptance tests join `tests/unit/test_phase7_acceptance.py` (5 of 6 now). Beyond the planned tests: `test_backfill_workflow_runs_the_script_from_dispatch_inputs`, `test_chunks_single_day`, `test_backfill_stops_when_a_chunk_fails_twice`, `test_backfill_drift_failure_is_not_ok`, `test_main_requires_the_token_from_the_environment`, `test_main_sends_the_bearer_token_and_exits_zero`, `test_default_end_is_the_lag_before_today_ist`. 19 new tests. `validate` green (807 passed, 1 skipped), image 336.6 MB. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`): `backfill.py --days 60 --end 2026-12-18 --chunk-days 14` ran 5 chunks (110-140 rows each, 566 in all, 34 station-days without a file), forecast 201, drift 200, exit 0, in 3 min 58 s; then `daily.yml`'s own three `run` lines, extracted from the YAML and run with bash against the same stack: ingest exit 0 over 2026-12-14..12-20 (no body, so today minus 4), forecast curl exit 22 on 422 `insufficient_data` naming "station 3 dwarka_sector8 (Indirapuram, Ghaziabad - UPPCB, location 6924): 5 imputed days", drift exit 0 (200). The issue step was not rehearsed, as it would open a real issue on the repo; it runs at 7.7. `rhysd/actionlint` exited 0 on all four workflows.
 
 ### Phase 7.6: Grafana dashboard, alerts, runbook
 **Amended (audit 2026-12-19, F11):** dead-man alerts when `time() - aerocast_ingestion_last_success_timestamp > 36h`, and the same for forecast. `docs/runbook.md` covers the Neon restore window, re-ingest from the archive as recovery, and rollback.
 Goal: `docs/observability.md` (Fly Prometheus as a Grafana Cloud data source, importing the board and rules, what each means), `docs/grafana/aerocast-dashboard.json` (spec §7 panels plus guard refusals, unresolved units, lead days, and drift PSI, z and breached per feature), `docs/grafana/alert-rules.yaml` (drift `min_over_time(aerocast_drift_breached{feature!="co"}[25h]) == 1`, the two dead-man rules, guard refusals), `docs/runbook.md` (deploy, rollback, secrets and the URL scheme, the first-deploy 365-day backfill, Neon restore, re-ingest, the daily-failure issue and D14). Spec §7, §10 and §15 updated.
 Tests (written first): `test_dashboard_references_only_defined_metric_names`, `test_alert_rules_reference_only_defined_metric_names`, `test_drift_alert_excludes_co_under_v1`
+
+**Done (2026-12-24, this commit):** `docs/grafana/aerocast-dashboard.json`, 13 panels on one importable `DS_PROMETHEUS` input:
+- request rate by route;
+- error rate (`or vector(0)`, so 0 rather than "No data");
+- p50/p95/p99 latency on public routes only (`path!~"/internal/.*"`; the minutes-long nightly calls put p99 at the 10 s top bucket in the first run);
+- inference latency and cache hit ratio;
+- hours since the last ingest and forecast, and forecast lead days;
+- the served model;
+- refusals by reason and unresolved units;
+- drift PSI, z and breached.
+
+`docs/grafana/alert-rules.yaml` (Prometheus rule format, 5 rules):
+- drift `min_over_time(aerocast_drift_breached{feature!="co"}[25h]) == 1`, whose annotation says why CO is left out;
+- ingest and forecast dead-man rules at `> 36 * 3600`;
+- input-guard refusals in a day;
+- `absent(aerocast_model_info)` for 15 min.
+
+`docs/grafana/alert-rules.test.yaml` is a `promtool test rules` suite.
+
+`docs/observability.md` covers the flow; the Fly data source (`https://api.fly.io/prometheus/<org>/`, header `Authorization: FlyV1 <fly tokens create readonly>`, from Fly's docs, which also give a 15 s scrape and about 15 days' retention); importing the board and rules; and a table each for panels and alerts. `docs/runbook.md` covers secrets, deploy, rollback (including migrations), the first-deploy 365-day backfill, the nightly job and `daily-failure` issue, D14 refusals, stale ingest, drift alerts, OOM, Neon cold start, and recovery by re-ingest plus Neon point-in-time restore. Spec §7 (metrics path, dashboard, alerts), §10 (deploy, daily and backfill as built) and §15 are updated. In §15 the CO-alert note sits inside the existing "CO input" bullet, because `test_known_limitations_mirror_spec_section_15_in_order` ties §15's bullets to the six limitations `/model-info` serves.
+
+Tests: `tests/unit/test_observability_config.py` checks every metric and label in the board and rules against `metrics.LABELS` (plus Fly's labels and `le`). Beyond the planned tests: `test_dashboard_shows_every_metric`, `test_dashboard_uses_an_importable_datasource_input`, `test_dead_man_alerts_fire_after_36_hours`, `test_every_alert_has_a_summary_and_severity`. The CO acceptance test completes `test_phase7_acceptance.py` (6 of 6). 8 new tests.
+
+Real check: the built image plus `postgres:16-alpine`, `redis:7-alpine`, `prom/prometheus` (scraping every 5 s with the rules loaded) and `grafana/grafana` on one Docker network, with a 30-day backfill and repeated reads.
+- Every dashboard query returned series in Prometheus: 9 routes, 7 drift features, cache hit ratio 1 after 40 reads, error rate 0, public p99 9.8 ms.
+- All 5 rules were healthy and inactive.
+- The board imported through Grafana's API (`/d/aerocast/aerocast`), and all 13 panels returned frames through Grafana's `/api/ds/query` with no errors.
+- `promtool check rules` found 5 rules. `promtool test rules` passed: CO breaching throughout does not fire, pm25 breached on two runs fires with the exact annotations, a single no2 breach does not, and the ingest dead-man rule is quiet at 35 h and fires at 37 h.
+
+Not covered: a counter born at a non-zero value reads NaN under `rate` until its next increment, as Prometheus always does. This was seen once on the cache ratio right after startup.
 
 ### Phase 7.7: Go live ⛔ user actions
 **You'll need to:** create Fly, Neon (Postgres 16, region nearest `bom`), Upstash Redis and Grafana Cloud accounts; `fly auth login`, `fly apps create <name>`; `fly secrets set DATABASE_URL REDIS_URL INTERNAL_TOKEN` (Upstash's URL is `rediss://`); add GitHub secrets `FLY_API_TOKEN` (`fly tokens create deploy`), `INTERNAL_TOKEN`, `AEROCAST_URL`; turn on branch protection on `main` requiring CI; in Grafana, add the data source and import the dashboard and rules.
