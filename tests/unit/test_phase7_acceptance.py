@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import json
 import tomllib
+from collections.abc import Iterator
+from datetime import date, timedelta
+from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
+import backfill
 import httpx
 import respx
 import smoke_check
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 URL = "https://aerocast.example"
@@ -43,3 +49,32 @@ def test_phase7_fly_config_runs_migrations_and_checks_health() -> None:
 
     assert fly["deploy"]["release_command"] == "alembic upgrade head"
     assert [check["path"] for check in fly["http_service"]["checks"]] == ["/health"]
+
+
+def _run_lines(workflow: dict[str, Any]) -> Iterator[str]:
+    for job in workflow["jobs"].values():
+        for step in job["steps"]:
+            yield str(step.get("run", ""))
+
+
+def test_phase7_daily_workflow_calls_ingest_forecast_drift_in_order() -> None:
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "daily.yml").read_text("utf-8"))
+    calls = [
+        endpoint
+        for line in _run_lines(workflow)
+        for endpoint in ("/internal/ingest", "/internal/forecast", "/internal/drift")
+        if endpoint in line
+    ]
+
+    assert calls == ["/internal/ingest", "/internal/forecast", "/internal/drift"]
+
+
+def test_phase7_backfill_covers_a_year_in_short_chunks() -> None:
+    end = date(2026, 12, 18)
+    start = end - timedelta(days=364)
+
+    spans = backfill.chunks(start, end, chunk_days=14)
+
+    assert spans[0][0] == start and spans[-1][1] == end
+    assert all((last - first).days + 1 <= 14 for first, last in spans)
+    assert all(b[0] == a[1] + timedelta(days=1) for a, b in pairwise(spans))

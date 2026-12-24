@@ -84,3 +84,75 @@ def test_third_party_actions_are_pinned_to_a_commit(deploy: dict[str, Any]) -> N
         action = str(step.get("uses", ""))
         if action and not action.startswith("actions/"):
             assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", action), action
+
+
+@pytest.fixture(scope="module")
+def daily() -> dict[str, Any]:
+    return _load("daily.yml")
+
+
+def _calls(steps: list[dict[str, Any]]) -> list[tuple[int, dict[str, Any]]]:
+    return [(i, s) for i, s in enumerate(steps) if "/internal/" in str(s.get("run", ""))]
+
+
+def test_daily_cron_is_0230_ist(daily: dict[str, Any]) -> None:
+    """21:00 UTC is 02:30 IST (UTC+5:30)."""
+    assert daily["on"]["schedule"] == [{"cron": "0 21 * * *"}]
+    assert "workflow_dispatch" in daily["on"]
+
+
+def test_daily_steps_ingest_forecast_drift_in_order(daily: dict[str, Any]) -> None:
+    steps = _steps(daily)
+
+    assert (
+        _index(steps, "/internal/ingest")
+        < _index(steps, "/internal/forecast")
+        < _index(steps, "/internal/drift")
+    )
+    ingest = steps[_index(steps, "/internal/ingest")]
+    assert " -d " not in str(ingest["run"]) and "--data" not in str(ingest["run"])
+
+
+def test_daily_drift_runs_after_a_refused_forecast(daily: dict[str, Any]) -> None:
+    steps = _steps(daily)
+    forecast = steps[_index(steps, "/internal/forecast")]
+    drift = steps[_index(steps, "/internal/drift")]
+
+    assert forecast["continue-on-error"] is True
+    assert "if" not in drift
+    gate = next(s for s in steps if "steps.forecast.outcome" in str(s.get("if", "")))
+    assert "steps.drift.outcome" in gate["if"]
+    assert "exit 1" in gate["run"]
+    assert steps.index(gate) > steps.index(drift)
+
+
+def test_daily_uses_bearer_secret(daily: dict[str, Any]) -> None:
+    (job,) = daily["jobs"].values()
+
+    assert job["env"]["INTERNAL_TOKEN"] == "${{ secrets.INTERNAL_TOKEN }}"  # noqa: S105 - a secret reference
+    assert job["env"]["AEROCAST_URL"] == "${{ secrets.AEROCAST_URL }}"
+    for _, step in _calls(_steps(daily)):
+        run = str(step["run"])
+        assert "Authorization: Bearer $INTERNAL_TOKEN" in run
+        assert "--fail-with-body" in run
+
+
+def test_daily_failure_reuses_one_open_issue(daily: dict[str, Any]) -> None:
+    report = next(s for s in _steps(daily) if s.get("if") == "failure()")
+    run = str(report["run"])
+
+    assert daily["permissions"]["issues"] == "write"
+    assert "gh issue list" in run and "--label daily-failure" in run and "--state open" in run
+    assert run.index("gh issue comment") < run.index("gh issue create")
+
+
+def test_backfill_workflow_runs_the_script_from_dispatch_inputs() -> None:
+    backfill = _load("backfill.yml")
+    (job,) = backfill["jobs"].values()
+    inputs = backfill["on"]["workflow_dispatch"]["inputs"]
+
+    assert set(backfill["on"]) == {"workflow_dispatch"}
+    assert {"days", "end", "chunk_days"} <= set(inputs)
+    assert inputs["chunk_days"]["default"] == "14"
+    assert job["env"]["INTERNAL_TOKEN"] == "${{ secrets.INTERNAL_TOKEN }}"  # noqa: S105 - a secret reference
+    assert any("scripts/backfill.py" in str(step.get("run", "")) for step in job["steps"])

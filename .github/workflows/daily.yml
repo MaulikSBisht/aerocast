@@ -1,0 +1,77 @@
+name: daily
+
+# The nightly batch (spec section 10): ingest, then forecast, then drift.
+# 21:00 UTC is 02:30 IST. Ingest sends no range, so it re-reads the 7 days
+# ending INGEST_LAG_DAYS before today and picks up files the archive published
+# late. Drift runs even when the forecast is refused (D14, a dark station),
+# the job still fails, and one open `daily-failure` issue tracks the outage.
+on:
+  schedule:
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  daily:
+    name: ingest, forecast, drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AEROCAST_URL: ${{ secrets.AEROCAST_URL }}
+      INTERNAL_TOKEN: ${{ secrets.INTERNAL_TOKEN }}
+
+    steps:
+      - name: Ingest
+        id: ingest
+        run: >-
+          curl --fail-with-body --silent --show-error --max-time 900
+          -X POST "$AEROCAST_URL/internal/ingest"
+          -H "Authorization: Bearer $INTERNAL_TOKEN"
+
+      - name: Forecast
+        id: forecast
+        continue-on-error: true
+        run: >-
+          curl --fail-with-body --silent --show-error --max-time 300
+          -X POST "$AEROCAST_URL/internal/forecast"
+          -H "Authorization: Bearer $INTERNAL_TOKEN"
+
+      - name: Drift
+        id: drift
+        continue-on-error: true
+        run: >-
+          curl --fail-with-body --silent --show-error --max-time 300
+          -X POST "$AEROCAST_URL/internal/drift"
+          -H "Authorization: Bearer $INTERNAL_TOKEN"
+
+      - name: Fail if forecast or drift failed
+        if: steps.forecast.outcome != 'success' || steps.drift.outcome != 'success'
+        run: |
+          echo "forecast: ${{ steps.forecast.outcome }}, drift: ${{ steps.drift.outcome }}"
+          exit 1
+
+      - name: Report the failure on one open issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create daily-failure --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "The nightly ingest, forecast or drift call failed" --force
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label daily-failure --state open \
+            --json number --jq '.[0].number')
+          note="Daily run failed on $(date -u +%Y-%m-%d): $RUN_URL"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$note"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label daily-failure \
+              --title "Daily job failing" \
+              --body "$note. See docs/runbook.md. Close this issue once a run succeeds."
+          fi
