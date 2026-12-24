@@ -108,7 +108,9 @@ def test_forecast_record_rejects_a_negative_prediction() -> None:
 
 
 def test_drift_record_accepts_a_well_formed_result() -> None:
-    record = DriftRecord(feature="pm25", psi=0.31, ks_stat=0.18, ks_pvalue=0.004, breached=True)
+    record = DriftRecord(
+        feature="pm25", psi=0.31, ks_stat=0.18, ks_pvalue=0.004, breached=True, reason="fixture"
+    )
 
     assert record.breached is True
 
@@ -116,13 +118,45 @@ def test_drift_record_accepts_a_well_formed_result() -> None:
 def test_drift_record_rejects_a_negative_psi() -> None:
     # PSI is a sum of non-negative terms.
     with pytest.raises(ValidationError):
-        DriftRecord(feature="pm25", psi=-0.1, ks_stat=0.1, ks_pvalue=0.5, breached=False)
+        DriftRecord(
+            feature="pm25", psi=-0.1, ks_stat=0.1, ks_pvalue=0.5, breached=False, reason="fixture"
+        )
 
 
 @pytest.mark.parametrize("pvalue", [-0.01, 1.01])
 def test_drift_record_rejects_a_pvalue_outside_zero_to_one(pvalue: float) -> None:
     with pytest.raises(ValidationError):
-        DriftRecord(feature="pm25", psi=0.1, ks_stat=0.1, ks_pvalue=pvalue, breached=False)
+        DriftRecord(
+            feature="pm25", psi=0.1, ks_stat=0.1, ks_pvalue=pvalue, breached=False, reason="fixture"
+        )
+
+
+def test_drift_record_accepts_null_statistics_with_a_reason() -> None:
+    record = DriftRecord(
+        feature="so2", breached=False, reason="no observations in the 30-day window"
+    )
+
+    assert (record.psi, record.ks_stat, record.ks_pvalue, record.z_30d) == (None, None, None, None)
+
+
+def test_drift_record_requires_a_reason() -> None:
+    with pytest.raises(ValidationError):
+        DriftRecord(feature="pm25", psi=0.1, ks_stat=0.1, ks_pvalue=0.5, breached=False)
+
+
+def test_drift_record_rejects_a_negative_observation_count() -> None:
+    with pytest.raises(ValidationError):
+        DriftRecord(feature="pm25", breached=False, n_observations=-1, reason="fixture")
+
+
+def test_drift_record_flushes_values_too_small_for_real_to_zero() -> None:
+    """drift_runs columns are REAL (float32); Postgres rejects a value that would
+    round to zero there. A KS p-value of 1e-248 is zero for every purpose."""
+    record = DriftRecord(
+        feature="no2", ks_stat=0.97, ks_pvalue=1e-248, z_30d=1e-60, breached=True, reason="r"
+    )
+
+    assert (record.ks_pvalue, record.z_30d, record.ks_stat) == (0.0, 0.0, 0.97)
 
 
 def test_records_are_immutable() -> None:

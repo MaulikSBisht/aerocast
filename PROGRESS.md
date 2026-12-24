@@ -14,11 +14,11 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 |---|---|---|
 | 0 | Upstream: vectorize model, export ONNX, publish release `model-v1.0.0` | DONE (release exists, checksums pinned in models/manifest.json) |
 | 1 | Skeleton: config, logging, error envelope, /health, Docker, CI, make.ps1 | DONE, pushed (21 Sep) |
-| 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE locally (21 Sep, f341c39), pushed; PR #1 open, CI green |
-| 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE locally (30 Sep, 058b389) pushed; PR #2 (stacked on #1) open, CI green incl. real-artifact parity |
-| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | IN PROGRESS (4.0-4.2b done; next 4.3, source now the OpenAQ S3 archive) |
-| 5 | Redis cache keyed by run_id + all Prometheus metrics | NOT STARTED |
-| 6 | Drift: PSI + KS, /internal/drift | NOT STARTED |
+| 2 | Persistence: SQLAlchemy models, Alembic, repositories, testcontainers tests | DONE; PR #1 merged 20 Dec (`fc87b69`) |
+| 3 | Inference: fetch_model.py, registry, features, inference, aqi bands, /predict /model-info /ready, dummy ONNX + parity tests | DONE; PR #2 merged 20 Dec (`175797d`) |
+| 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | DONE; PR #3 merged 23 Dec (`5ce9d10`) |
+| 5 | Redis cache keyed by run_id + all Prometheus metrics | DONE; PR #4 merged 24 Dec (`964a508`) |
+| 6 | Drift: PSI + KS, /internal/drift | DONE (24 Dec): gate passed; PR #5 open, awaiting merge |
 | 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | NOT STARTED |
 | 8 | Measure: Locust runs, real README numbers, 5 ADRs, PROJECT_GUIDE.md | NOT STARTED |
 
@@ -88,3 +88,10 @@ Verified 15 Dec 2026:
 - 23 Dec 2026: resumed. 5.4 done: Redis read-through cache on GET /forecast keyed by run_id (6 h TTL), falls back to Postgres when Redis is down. Real stack: 5 reads gave hit 4, miss 1 in /metrics; a new run invalidated the cache; Redis stopped still served 200. 680 tests. Next: 5.5.
 - 23 Dec 2026: 5.5 done: per-IP fixed-window rate limit on /predict (429 rate_limited with Retry-After, fails open without Redis), CLIENT_IP_HEADER trusted only when set. Real: 5 allowed then 429. 689 tests. Next: Phase 5 gate.
 - 23 Dec 2026: Phase 5 gate passed on a real stack: cache hit 4 / miss 1 after 5 reads, new run invalidates, gauges match psql and survive a restart, /predict 429 past the limit. 689 tests. Next: merge PR #4, then Phase 6 (drift).
+- 24 Dec 2026: PR #4 merged (Phase 5). Phase 6 planned with two user decisions (migration 0005 stores z-scores and reasons; CO drift on observed CO at all stations). 6.1 done: PSI, 9 tests; the real baseline scores 0.0 against itself. 698 tests. Next: 6.2.
+- 24 Dec 2026: 6.2 done: one-sample KS against the histogram CDF and the Kolmogorov p-value (numpy, no scipy). Samples from the real baseline give null-like p-values. 708 tests. Next: 6.3.
+- 24 Dec 2026: 6.3 done: drift baseline loaded from the artifact (thresholds included), D3 decision with the F7 7-day z and a reason per verdict. Split scaler.py and drift_decision.py out to keep files small. Fixed the dummy fixture manifest hashing CRLF bytes. parity-real green. 730 tests. Next: 6.4.
+- 24 Dec 2026: 6.4 done: migration 0005 adds z-scores, counts and reason to drift_runs, statistics nullable; downgrade refuses rows with null statistics. v2's migration is now 0006. 737 tests. Next: 6.5.
+- 24 Dec 2026: Phase 6 paused by the user after 6.4. Remaining: 6.5 (drift job, POST /internal/drift, gauges), Phase 6 gate. PR #5 open with 6.1-6.4.
+- 24 Dec 2026: resumed; 6.5 done: drift job, POST /internal/drift, drift gauges; 4 acceptance tests green. Real run on 92 days: all z under 0.65, PSI breaches pm25/o3/aqi (0.27-0.39, likely seasonal) and co (2.24, F1). Gate waits on the user's call on PSI. 752 tests.
+- 24 Dec 2026: user moved drift PSI to a 365-day window. Phase 6 gate passed: a year of live archive data (3491 rows), POST /internal/drift 200, 7 rows, 21 gauges; PSI 0.02-0.17 for six features, co 2.35 breaches (F1, expected); all z under 0.65. 752 tests, validate green. Next: merge PR #5, plan Phase 7.

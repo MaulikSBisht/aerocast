@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-5-cache-metrics`, **Phase 5 complete** (5.5 and the phase gate). PR #4 open
-- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`)
-- **Tests:** 689 passing (1 skipped by design)
+- **Branch:** `feat/phase-6-drift`, Phase 6 complete (gate passed 2026-12-24). PR #5 open with 6.1-6.5 and the gate, awaiting merge approval
+- **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`)
+- **Tests:** 752 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
-- **Blocked:** nothing
-- **Next:** merge PR #4 (Phase 5), then Phase 6 (drift) on `feat/phase-6-drift`. (Paused by the user after 5.3 on 2026-12-23; resumed the same day.) Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Blocked:** nothing. Open for Phase 7: under v1, CO breaches on PSI every night (F1), so the spec §6 alert would fire permanently for CO; how the alert treats it is the user's call
+- **Next:** merge PR #5 (with approval), then plan Phase 7. Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -36,7 +36,7 @@ An audit of the archive, the research repo's training code (`preprocess.py`, `bu
 | D9 | Model path | **Two tracks.** Track A serves v1 honestly now: serving copies training's preprocessing, every flaw is disclosed, and guards refuse bad inputs. Track B is an upstream spec for a v2 retrain that the user runs in the research repo. aerocast swaps to it through the manifest and parity path |
 | D10 | Serving preprocessing | **Training fidelity**, written down in `docs/specs/serving-fidelity.md` (R4). **Supersedes D2** |
 | D11 | Bad inputs | The input guard (R6) fails a forecast run rather than serving it |
-| D12 | v2 swap | Bump `models/manifest.json` and add migration `0005` with name-correct station IDs (`0003` went to 4.4b, `0004` to 4.6) |
+| D12 | v2 swap | Bump `models/manifest.json` and add migration `0006` with name-correct station IDs (`0003` went to 4.4b, `0004` to 4.6, `0005` to 6.4) |
 | D13 | Accuracy claims | Live accuracy is reported only next to a persistence baseline, scored on non-imputed observed days |
 | D14 | Dark station (user, 2026-12-23) | A station with more than 3 imputed days refuses the whole run, naming the station and its last observed day, saved as a failed run. Serving a dark station from the training fill would be a separate, explicit mode, not built now |
 
@@ -257,7 +257,7 @@ Done when: tests green and `validate` green
 ### Phase 4.4: Ingestion service
 **Amended (2026-12-20, user decision):** gap filling runs **at window build**, not at ingest. `observations` stores only observed daily values (null when missing); the forecast job fills the 30-day window plus 3 days of lookback with a pure function and the R5 table, so a late file can never leave a stale fill behind. 4.4 is split:
 - **4.4a** pure functions: `core/daily.py` (hour-start grouping, hourly bounds, ≥4-hour daily mean) and `core/gapfill.py` (training's short-gap rule, then the table).
-- **4.4b** migration `0003` drops `observations.imputed` and the repository's imputed count; spec §4 and the gap check move to the window build. (v2's station-ID migration, D12, becomes `0005`; 4.6 took `0004`.)
+- **4.4b** migration `0003` drops `observations.imputed` and the repository's imputed count; spec §4 and the gap check move to the window build. (v2's station-ID migration, D12, becomes `0005`; 4.6 took `0004`. Later moved to `0006`: 6.4 took `0005`.)
 - **4.4c** `data/ingest.py`: fetch, resolve units, daily means, observed AQI, idempotent upsert; integration tests with respx and testcontainers.
 
 **4.4a Done (2026-12-20, b548729):** `core/daily.py` and `core/gapfill.py`, 22 new tests. The short-gap expectations come from pandas 3.1.2 running training's exact call; a fuzz run of 2,000 random gappy series (scratchpad venv, not in the repo) matched pandas on every value. 504 tests pass (1 skipped by design), `validate` green, image 336.6 MB.
@@ -474,6 +474,16 @@ Done when: tests green, all 4 acceptance tests green, and the phase gate passes
 
 **Spec gate:** a drift run is persisted (the dashboard view comes in Phase 7).
 
+**Refined 2026-12-24, before starting (against `964a508`), with two user decisions:**
+1. **User:** migration `0005` adds `z_30d`, `z_7d`, `n_observations`, `psi_observations` and `reason` to `drift_runs` and makes `psi`, `ks_stat`, `ks_pvalue` nullable, so every stored verdict explains itself. v2's migration (D12) moves to `0006`.
+2. **User:** CO drift compares observed CO at all 10 stations with the baseline, not only what v1 feeds the model (training-fill CO at 9 slots): the check is about the data, watches for unit errors, and stays meaningful under v2.
+3. Thresholds are read from the artifact's `drift_check` (z 3.0, PSI 0.25), not hard-coded. The PSI volume rule stays as planned: a 90-day window, counted only with at least 810 of 900 station-days observed. The artifact's `min_observations: 20000` counts overlapping 30-day windows (300 each), about 67 windows or about 96 distinct days, which is "roughly a season".
+4. The F7 7-day z-check uses the same 3.0 (nothing else is backed by the artifact). "Guard metrics feed `drift_breached`" is read as Phase 7's alert combining both series; drift verdicts come from drift statistics only.
+5. Windows end on the latest observed date, so the archive's lag never counts as empty days.
+6. The orchestrator is `data/drift_job.py` (it uses repositories); `monitor/drift.py` stays pure. Migration is a new 6.4; the orchestrator and route become 6.5.
+7. A feature with no observations still gets a row, with null statistics and reason `no observations`; an empty window is 422 `insufficient_data` with no rows.
+8. **User, after 6.5's real run:** PSI reads a full year, `PSI_WINDOW_DAYS = 365`, counted with at least 90% of the year's station-days (3285 for 10 stations), replacing refinement 3's 90 days. On real data a 90-day window breached for pm25, o3 and aqi on season alone. Until a year is stored, PSI is recorded but cannot breach, so a new deployment backfills 365 days (Phase 7).
+
 **Phase acceptance tests** (`tests/integration/test_phase6_acceptance.py`):
 - `test_phase6_in_distribution_observations_no_breach`: synthetic data sampled from the baseline histogram.
 - `test_phase6_shifted_feature_breaches_on_z`: one feature shifted by +0.5 in normalised units. Only that feature breaches.
@@ -494,6 +504,8 @@ Tests (written first):
 Verification: `pytest -v` green, with the hand calculations shown in the test docstrings.
 Done when: tests green and `validate` green
 
+**Done (2026-12-24, 28c8774):** `monitor/drift.py` `psi(values, *, bin_edges, frequencies, epsilon=PSI_EPSILON)`: values clipped into the edges and binned with the last bin closed, both shares floored at `1e-4`, `ValueError` for an empty sample or a malformed histogram (edge count, non-increasing edges, negative share). 9 tests in `tests/unit/test_drift_psi.py`, hand calculations in the docstrings (the three-bin case is 0.549775). Real check: a sample rebuilt from each of the real baseline's 7 histograms (465,000 values, at bin centres) scores PSI 0.0 against itself, as the artifact's note says the train split does.
+
 ### Phase 6.2: KS against the histogram CDF + Kolmogorov p-value
 Goal: A one-sample KS statistic against the piecewise-linear CDF rebuilt from the histogram (decision D4), plus the asymptotic p-value.
 Depends on: 6.1
@@ -507,6 +519,8 @@ Tests (written first):
 
 Verification: `pytest -v` green.
 Done when: tests green and `validate` green
+
+**Done (2026-12-24, efe9c90):** `histogram_cdf` (piecewise linear through `np.interp`, shares normalised, 0 below the first edge and 1 above the last), `ks_statistic` (`max(D+, D-)` over the sorted sample) and `kolmogorov_pvalue(d, n)` (`Q(sqrt(n) d)`: the alternating series for lambda >= 1.18, the theta-function form below it where the alternating one converges badly; numpy only, clamped to [0, 1]). 10 tests in `tests/unit/test_drift_ks.py`, including continuity across the switch (both forms agree to 8 decimals at 0.8 to 1.4). Real check: samples drawn from each of the real baseline's 7 histograms (uniform within bins, the D4 model) at n = 300 and 5000 gave D from 0.012 to 0.074 and p-values spread over (0.013, 0.81), as a null test should; 2 of 14 fell under 0.05, which is why KS stays information only (D3).
 
 ### Phase 6.3: z-score, volume rule, breach decision, baseline loading
 **Amended (audit 2026-12-19, F7):** besides D3, a 7-day window z-check and the guard metrics feed `drift_breached`. Test: `test_drift_short_window_catches_scale_shift`.
@@ -526,24 +540,48 @@ The PSI window is 90 days, my reading of the artifact's "roughly a season". PSI 
 Verification: `pytest -v` green, and `.\make.ps1 parity-real` still green.
 Done when: tests green and `validate` green
 
-### Phase 6.4: Drift orchestrator + `POST /internal/drift`
-Goal: Read the trailing observations, leaving out imputed rows, normalise them with the scaler, evaluate the 7 features, save them to `drift_runs`, and set the gauges.
+**Done (2026-12-24, a751281):** new `core/baseline.py`: `FeatureBaseline`, `DriftBaseline` and `load_baseline` (thresholds read from the artifact's `drift_check`; `ModelLoadError` for a missing `drift_check`, a feature order unlike the scaler's, a malformed histogram or a non-positive std). `ModelRegistry` gains `baseline`; `baseline_stats.json` joins the required files. New `monitor/drift_decision.py`: `z_score` (population sigma), `psi_min_observations` (810 for ten stations), `FeatureDrift` and `evaluate_feature` (D3 plus the F7 7-day z, a reason naming every check, null statistics and `no observations in the 30-day window` for an empty feature). Deviations: (1) the decision lives in `monitor/drift_decision.py` and the baseline in `core/baseline.py`, because `drift.py` would have reached 330 lines and `registry.py` 347 (cap 350); for the same reason `Scaler` and `build_scaler` moved from `registry.py` to new `core/scaler.py` (registry now 288 lines; `features.py`, `inference.py` and `test_features.py` import it from there; no assertion changed); (2) the dummy generator now derives each feature's mean and std from its own histogram (they were a fixed 0.2 and 0.1 against random histograms near 0.5, so a sample from the histogram scored z of about 3) and adds `drift_check` with the real thresholds; no extra random draws, so the ONNX, adjacency and parity fixtures are byte-identical; (3) the schema test compares the keys the loader reads, since the real file also records training counts a dummy lacks; (4) baseline tests live in new `tests/unit/test_baseline.py`. Also fixed a pre-existing fixture bug: the committed dummy `manifest.json` hashed the JSON files as CRLF bytes (an earlier generation on Windows) while git stores LF, so the manifest did not match its own fixture on a clean checkout; the generator now writes `newline="\n"`, and `test_committed_fixture_matches_its_manifest` and `test_build_bundle_writes_lf_line_endings` guard it. 22 new tests. Real check: the real bundle loads its baseline with `z_max` 3.0 and `psi_max` 0.25 from the artifact and 7 features in scaler order (pm25 mean 0.1554, std 0.1252 ... aqi mean 0.4377, std 0.2492); `.\make.ps1 parity-real` 8 passed.
+
+### Phase 6.4: Migration `0005`: drift run explanations
+Goal: Every stored drift row says why it did or did not breach, and a feature with no observations can still be stored.
 Depends on: 6.3
-Files: `src/aerocast/monitor/drift.py` (orchestrator; split into `drift_job.py` if the file goes over ~300 lines), `src/aerocast/api/internal.py`, `src/aerocast/api/schemas.py`, `tests/integration/test_api_internal_drift.py`
+Files: `alembic/versions/0005_drift_runs_explained.py`, `src/aerocast/db/models.py`, `src/aerocast/data/repositories/drift.py`, spec §4, `docs/upstream/model-v2-requirements.md`
+Tests (written first):
+- `test_migration_0005_adds_drift_explanation_columns` (upgrade, then downgrade to `0004`)
+- `test_migration_0005_downgrade_refuses_rows_with_null_statistics`
+- `test_insert_drift_results_stores_reason_and_z_scores`
+- `test_insert_drift_results_allows_null_stats_for_empty_feature`
+
+Verification: `upgrade head` and `downgrade base` on a throwaway Postgres; `\d drift_runs` shows the new nullable columns.
+Done when: tests green and `validate` green
+
+**Done (2026-12-24, 3118b98):** migration `0005` (`5d9e3b7a1c42`, revises `c8f2a61d0e47`) adds nullable `z_30d` and `z_7d` (REAL), `n_observations` and `psi_observations` (INTEGER) and `reason` (TEXT) to `drift_runs`, and makes `psi`, `ks_stat` and `ks_pvalue` nullable. Its downgrade raises rather than delete history when rows hold null statistics. `DriftRun` and `DriftRecord` match: the statistics and counts are optional (z and counts `>= 0`), and `reason` is required on every new record (nullable in the table only for rows written before `0005`). Spec §4 updated; v2's station-ID migration (D12) is now `0006` in this plan and in `docs/upstream/model-v2-requirements.md`. Deviations: (1) the plan's `test_migration_0005_downgrade_round_trip` is folded into `test_migration_0005_adds_drift_explanation_columns`, which upgrades and then downgrades to `0004`, and `test_migration_0005_downgrade_refuses_rows_with_null_statistics` covers the refusal; (2) since `reason` is now required, seven existing `DriftRecord(...)` constructions in `test_repositories.py` and `test_repository_records.py` pass `reason="fixture"`; no assertion changed. 7 new tests. Real check on a throwaway `postgres:16-alpine`: `upgrade head`, then `\d drift_runs` showed the five new nullable columns and nullable `psi`, `ks_stat`, `ks_pvalue`; with one null-statistics row inserted, `downgrade base` raised `RuntimeError: 1 drift_runs rows have null drift statistics; delete them before downgrading past 0005`; after deleting it, `downgrade base` left only `alembic_version`.
+
+### Phase 6.5: Drift job + `POST /internal/drift`
+Goal: Read the trailing observations, skipping missing values, normalise them with the scaler, evaluate the 7 features, save them to `drift_runs`, and set the gauges.
+Depends on: 6.4
+Files: `src/aerocast/data/drift_job.py`, `src/aerocast/api/internal.py`, `src/aerocast/api/schemas.py`, `tests/integration/test_api_internal_drift.py`
 Tests (written first):
 - `test_drift_requires_bearer_token`
 - `test_drift_no_observations_returns_422_insufficient_data`
-- `test_drift_excludes_imputed_rows`
+- `test_drift_skips_missing_values`
 - `test_drift_response_lists_seven_features_with_reasons`
+- `test_drift_feature_without_observations_gets_null_stats_row`
 
 Verification: on the local stack with real ingested data, `curl POST /internal/drift` returns 200 and 7 rows land in `drift_runs`, with the gauges visible in `/metrics`.
 Done when: tests green, all 4 acceptance tests green, and the phase gate passes
 
+**Done (2026-12-24, 5c81a0e):** new `data/drift_job.py`: `run_drift` ends every window on `latest_observation_date` (422 `insufficient_data` and no rows when nothing is stored), reads 90 days, pools each feature's observed values over all stations (nulls skipped), scales them with the scaler's min-max and clips to [0, 1], evaluates 30-day z, 7-day z, 90-day PSI and KS, and stores one row per feature with a shared `run_at`; `drift_now` commits, then sets the gauges. `monitor/metrics.py` gains `record_drift` (NaN for a statistic that could not be computed). `POST /internal/drift` (plain `def`, bearer token) returns 200 `DriftRunResponse` with every feature's statistics, counts, `psi_counted`, verdict and reason. Spec §6 now describes the rule as built (D3, D4, F7). Deviations: (1) the dummy generator now halves each bin's drawn count from the one below (`* 2 ** (9 - i)`, no extra random draws), so the dummy baseline sits low like real pollutants (means 0.12-0.20, std 0.13-0.15); with near-uniform histograms (std about 0.29) a shifted feature clipped to [0, 1] could never reach z 3, and `test_dummy_baseline_leaves_room_for_a_z_breach` pins the property; (2) the acceptance tests found that `drift_runs` REAL columns reject a value that rounds to zero in float32 (Postgres `NumericValueOutOfRange: underflow` on a KS p-value of 1.26e-248), so `DriftRecord` stores any statistic below the smallest normal float32 as 0 (two new tests); (3) KS is recorded in `drift_runs` and the response but has no gauge, as spec §7 lists none; (4) besides the planned route tests, `test_drift_windows_count_back_from_latest_observation` and `test_drift_psi_not_counted_below_volume`. 15 new tests (the 4 acceptance tests included). Real run (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`, shell-generated token): ingest 2026-09-18 to 12-18 from the live archive in 6 min 43 s, 886 rows (34 station-days had no file); `POST /internal/drift` 200, `window_end` 2026-12-18; 7 rows in psql sharing one `run_at`, each with its reason; the 21 drift gauges in `/metrics` matched the rows. Normalisation cross-checked: pm25's 30-day mean of 123.9 against the baseline's raw mean 110.2 and std 85.25 gives z 0.16, as reported. Verdicts: every z is small (z_30d 0.06-0.57, z_7d 0.06-0.64), so the 7-day check did not fire on normal data; PSI was counted for all 7 (864-865 of 810 needed) and breached for pm25 (0.266), o3 (0.390), aqi (0.321) and co (2.237); pm10 0.163, no2 0.124 and so2 0.027 did not. CO is the expected F1 finding (observed CO averages 2.05 against training's 5.14). The others look seasonal: the window covers one season (late monsoon to winter) against a training histogram of all seasons, and the artifact's own note puts multi-season test-split PSI at 0.11-0.15 against about 4 for one 30-day window. Left as built and put to the user before the gate, rather than retuned. KS p-values were 5.5e-06 to 1.5e-61, the CO one stored as 0. `validate` green (752 passed, 1 skipped), image 336.6 MB.
+
 **Phase 6 gate:** acceptance tests, suite and `validate` green, plus a real local drift run. Then PROGRESS, push, PR.
+
+**Gate passed (2026-12-24, this commit).** After 6.5 the user moved PSI to a 365-day window (refinement 8); `PSI_WINDOW_DAYS = 365`, `psi_min_observations` 3285, spec §6, the schema descriptions and three test expectations (`test_psi_min_observations_is_ninety_percent_of_a_year`, and the 370-day and "600 of 3285" expectations in `test_api_internal_drift.py`) changed with it. All 4 acceptance tests, 752 tests (1 skipped by design) and `validate` green, image 336.6 MB. Real run (uvicorn on the real model, fresh throwaway `postgres:16-alpine` and `redis:7-alpine`, shell-generated token): ingest 2025-12-19 to 2026-12-18 from the live archive in four calls (385-434 s each, 3491 rows of 3650 station-days, 159 without a file); `POST /internal/drift` 200, `window_end` 2026-12-18; 7 rows in psql sharing one `run_at`, each with its reason; 21 drift gauges in `/metrics`, `aerocast_drift_breached` 1 only for co. PSI over the year, counted for all 7 (3458-3466 of 3285 needed): pm25 0.110, pm10 0.091, no2 0.049, so2 0.021, o3 0.051, aqi 0.166, in line with the artifact's multi-season 0.11-0.15, and co 2.353, the expected F1 breach (training CO is unreliable, §15). The z-scores were unchanged from 6.5 (30-day 0.06-0.57, 7-day 0.06-0.64). All containers and the server stopped.
 
 ---
 
 ## Phase 7 — Deploy (branch `feat/phase-7-deploy`)
+
+**Carried from Phase 6 (2026-12-24):** (1) PSI counts only with a year of observations (refinement 8), so a new deployment backfills 365 days with four `POST /internal/ingest` calls of at most 92 days (about 7 minutes each against the live archive) before drift's PSI can breach; (2) under v1, CO breaches on PSI every night (2.35 on the gate's real year, F1), so the spec §6 alert ("any feature breaches on two consecutive runs") would fire permanently for CO; how the alert treats CO is for the user to decide when Phase 7 is planned.
 
 **Spec gate:** the live URL responds, the dashboard is populated, the cron runs.
 

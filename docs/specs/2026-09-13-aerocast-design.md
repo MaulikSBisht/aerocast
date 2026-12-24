@@ -154,9 +154,13 @@ forecasts(
 
 drift_runs(
   id UUID PK, run_at TIMESTAMPTZ, model_version TEXT,
-  feature TEXT, psi REAL, ks_stat REAL, ks_pvalue REAL, breached BOOLEAN
+  feature TEXT, psi REAL NULL, ks_stat REAL NULL, ks_pvalue REAL NULL, breached BOOLEAN,
+  z_30d REAL NULL, z_7d REAL NULL, n_observations INT NULL, psi_observations INT NULL,
+  reason TEXT NULL
 )
 ```
+
+`drift_runs` gained the z-scores, observation counts and `reason` in migration `0005`, so each stored verdict says why it breached; a feature with no observations in the window keeps a row with null statistics. `reason` is null only on rows written before `0005`.
 
 Migrations via Alembic. No hand-edited schema, ever. Index `observations(obs_date)` and `forecasts(target_date)`.
 
@@ -212,12 +216,13 @@ Every `/forecast` item names its true source: `station: {id, slot, source_name, 
 
 ## 6. Drift detection
 
-Nightly, over the trailing 30 days of observations, per feature:
+Nightly, per feature, every station's observed values (gaps skipped) are normalised with the model's scaler, clipped to [0, 1], and compared with `baseline_stats.json`. The windows end on the latest observed date, so the archive's lag never counts as empty days. As built (PLAN.md D3, D4, F7), replacing the original PSI > 0.2 and two-sample KS p < 0.01:
 
-- **PSI** against the binned training baseline. Breach at PSI > 0.2.
-- **Two-sample KS** against the baseline sample. Breach at p < 0.01.
+- **z-score** of the 30-day mean and of the 7-day mean, against the baseline mean, in units of the baseline's population standard deviation. Breach above the artifact's `drift_check.single_window.warn_above` (3.0).
+- **PSI** against the 10-bin training histogram over 365 days. Breach above `drift_check.aggregate.warn_above` (0.25), but only when at least 90% of the window's station-days are observed (3285 for 10 stations). The baseline spans every season, so a shorter window scores high on season alone: on real data a 90-day window breached for pm25, o3 and aqi with every z under 0.65, and a 30-day PSI scores about 4 on sampling noise. Until a year is stored, PSI is recorded but cannot breach.
+- **One-sample KS** against the CDF rebuilt from the histogram, with its asymptotic Kolmogorov p-value. Recorded for information; it never decides a breach.
 
-Results persist to `drift_runs` and set the Prometheus gauges `aerocast_drift_psi{feature}` and `aerocast_drift_breached{feature}`. Grafana alerts when any feature breaches on two consecutive runs.
+Each feature's row in `drift_runs` carries a `reason` naming every check and its outcome. A feature with no observations in the 30-day window gets a row with null statistics; with no observations at all, `POST /internal/drift` returns 422 `insufficient_data` and writes nothing. Results set the Prometheus gauges `aerocast_drift_psi{feature}`, `aerocast_drift_z{feature}` (30-day) and `aerocast_drift_breached{feature}`; a statistic that could not be computed is NaN. Grafana alerts when any feature breaches on two consecutive runs.
 
 The baseline is computed once from the training split and versioned with the model. If the model version changes, the baseline changes with it.
 

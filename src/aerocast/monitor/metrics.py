@@ -199,6 +199,24 @@ def record_forecast_refused(reason: str) -> None:
     INPUT_GUARD_FAILURES.labels(reason=reason).inc()
 
 
+def record_drift(feature: str, *, psi: float | None, z: float | None, breached: bool) -> None:
+    """Publish one feature's latest drift result.
+
+    A statistic that could not be computed (no observations) is NaN, so the
+    gauge shows a gap rather than a stale value. PSI is published even when it
+    did not count towards the verdict; alerts read ``aerocast_drift_breached``.
+
+    Args:
+        feature: The feature name.
+        psi: Its PSI over the PSI window, if computed.
+        z: Its 30-day z-score, if computed.
+        breached: Whether it breached on this run.
+    """
+    DRIFT_PSI.labels(feature=feature).set(math.nan if psi is None else psi)
+    DRIFT_Z.labels(feature=feature).set(math.nan if z is None else z)
+    DRIFT_BREACHED.labels(feature=feature).set(1 if breached else 0)
+
+
 def seed_freshness(
     *, ingested_at: datetime | None, forecast_at: datetime | None, data_through: date | None
 ) -> None:

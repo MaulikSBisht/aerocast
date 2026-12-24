@@ -6,12 +6,16 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from aerocast.db.models import DriftRun
+
+# The smallest normal float32. drift_runs columns are REAL, and Postgres rejects
+# a value that would round to zero there instead of storing 0.
+_REAL_TINY = 1.1754944e-38
 
 
 class DriftRecord(BaseModel):
@@ -20,12 +24,27 @@ class DriftRecord(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     feature: str = Field(min_length=1)
-    psi: float = Field(
-        ge=0.0, description="Population stability index, a sum of non-negative terms."
+    psi: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Population stability index, a sum of non-negative terms.",
     )
-    ks_stat: float = Field(ge=0.0, le=1.0)
-    ks_pvalue: float = Field(ge=0.0, le=1.0)
+    ks_stat: float | None = Field(default=None, ge=0.0, le=1.0)
+    ks_pvalue: float | None = Field(default=None, ge=0.0, le=1.0)
     breached: bool
+    z_30d: float | None = Field(default=None, ge=0.0)
+    z_7d: float | None = Field(default=None, ge=0.0)
+    n_observations: int | None = Field(default=None, ge=0)
+    psi_observations: int | None = Field(default=None, ge=0)
+    reason: str = Field(min_length=1, description="Why the verdict is what it is.")
+
+    @field_validator("psi", "ks_stat", "ks_pvalue", "z_30d", "z_7d")
+    @classmethod
+    def _flush_below_real(cls, value: float | None) -> float | None:
+        """Store a statistic too small for REAL (a KS p-value of 1e-248) as 0."""
+        if value is not None and abs(value) < _REAL_TINY:
+            return 0.0
+        return value
 
 
 def insert_drift_results(

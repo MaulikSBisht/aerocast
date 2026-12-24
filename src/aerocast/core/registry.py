@@ -24,17 +24,24 @@ import onnxruntime as ort
 
 from aerocast.api.errors import ModelLoadError
 from aerocast.config import get_settings
+from aerocast.core.baseline import BASELINE_FILE, DriftBaseline, load_baseline
+from aerocast.core.scaler import SCALER_FILE, Scaler, build_scaler
 from aerocast.monitor.logging import get_logger
 
 _logger = get_logger(__name__)
 
 MODEL_FILE = "aqi_model.onnx"
 ADJACENCY_FILE = "A0_static.npy"
-SCALER_FILE = "scaler.json"
 DATASET_INFO_FILE = "dataset_info.json"
 MANIFEST_FILE = "manifest.json"
 
-REQUIRED_FILES: tuple[str, ...] = (MODEL_FILE, ADJACENCY_FILE, SCALER_FILE, DATASET_INFO_FILE)
+REQUIRED_FILES: tuple[str, ...] = (
+    MODEL_FILE,
+    ADJACENCY_FILE,
+    SCALER_FILE,
+    DATASET_INFO_FILE,
+    BASELINE_FILE,
+)
 
 
 @dataclass(frozen=True)
@@ -46,24 +53,6 @@ class InputSchema:
     input_shape_x: tuple[int, ...]
     input_shape_a0: tuple[int, ...]
     output_shape: tuple[int, ...]
-
-
-@dataclass(frozen=True)
-class Scaler:
-    """Min-max scaler published with the model.
-
-    The upstream design note describes this as mean/std, but the artifact is
-    min-max and ``dataset_info.json`` states the output is inverted with
-    ``aqi_min``/``aqi_max``. The artifact is what the weights were trained
-    against, so it wins.
-    """
-
-    feat_min: npt.NDArray[np.float32]
-    feat_max: npt.NDArray[np.float32]
-    aqi_min: float
-    aqi_max: float
-    features: tuple[str, ...]
-    aqi_idx: int
 
 
 @dataclass(frozen=True)
@@ -84,12 +73,13 @@ class ModelMetadata:
 
 @dataclass(frozen=True)
 class ModelRegistry:
-    """The loaded bundle: session, adjacency, scaler and metadata."""
+    """The loaded bundle: session, adjacency, scaler, metadata and drift baseline."""
 
     session: ort.InferenceSession
     adjacency: npt.NDArray[np.float32]
     scaler: Scaler
     metadata: ModelMetadata
+    baseline: DriftBaseline
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -108,47 +98,6 @@ def _require(mapping: dict[str, Any], key: str, source: str) -> Any:
     if key not in mapping:
         raise ModelLoadError(f"{source} is missing required key {key!r}")
     return mapping[key]
-
-
-def _build_scaler(raw: dict[str, Any], *, n_features: int) -> Scaler:
-    """Validate and build the scaler.
-
-    Raises:
-        ModelLoadError: if a key is missing or a length disagrees with the model.
-    """
-    feat_min = np.asarray(_require(raw, "feat_min", SCALER_FILE), dtype=np.float32)
-    feat_max = np.asarray(_require(raw, "feat_max", SCALER_FILE), dtype=np.float32)
-    features = tuple(str(name) for name in _require(raw, "features", SCALER_FILE))
-    aqi_idx = int(_require(raw, "aqi_idx", SCALER_FILE))
-    aqi_min = float(_require(raw, "aqi_min", SCALER_FILE))
-    aqi_max = float(_require(raw, "aqi_max", SCALER_FILE))
-
-    for name, array in (("feat_min", feat_min), ("feat_max", feat_max)):
-        if array.shape != (n_features,):
-            raise ModelLoadError(
-                f"scaler {name} has {array.shape[0]} entries but the model has "
-                f"{n_features} feature channels"
-            )
-    if len(features) != n_features:
-        raise ModelLoadError(
-            f"scaler lists {len(features)} feature names but the model has "
-            f"{n_features} feature channels"
-        )
-    if not 0 <= aqi_idx < n_features:
-        raise ModelLoadError(f"scaler aqi_idx {aqi_idx} is outside 0..{n_features - 1}")
-    if aqi_max <= aqi_min:
-        raise ModelLoadError(f"scaler aqi_max {aqi_max} must exceed aqi_min {aqi_min}")
-    if bool(np.any(feat_max <= feat_min)):
-        raise ModelLoadError("scaler feat_max must exceed feat_min for every feature")
-
-    return Scaler(
-        feat_min=feat_min,
-        feat_max=feat_max,
-        aqi_min=aqi_min,
-        aqi_max=aqi_max,
-        features=features,
-        aqi_idx=aqi_idx,
-    )
 
 
 def _build_session(path: Path) -> ort.InferenceSession:
@@ -250,7 +199,8 @@ def load_registry(model_dir: Path, *, version: str) -> ModelRegistry:
             f"({n_stations}, {n_stations})"
         )
 
-    scaler = _build_scaler(_read_json(model_dir / SCALER_FILE), n_features=n_features)
+    scaler = build_scaler(_read_json(model_dir / SCALER_FILE), n_features=n_features)
+    baseline = load_baseline(model_dir / BASELINE_FILE, feature_order=scaler.features)
 
     published_metrics = {
         key: float(value)
@@ -280,7 +230,13 @@ def load_registry(model_dir: Path, *, version: str) -> ModelRegistry:
         window=window,
         horizon=horizon,
     )
-    return ModelRegistry(session=session, adjacency=adjacency, scaler=scaler, metadata=metadata)
+    return ModelRegistry(
+        session=session,
+        adjacency=adjacency,
+        scaler=scaler,
+        metadata=metadata,
+        baseline=baseline,
+    )
 
 
 def read_pinned_version(manifest_path: Path) -> str:

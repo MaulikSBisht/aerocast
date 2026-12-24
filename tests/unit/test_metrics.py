@@ -119,3 +119,23 @@ def test_ingest_counts_unresolved_readings_by_pollutant() -> None:
 
     assert count("co") - before_co == 3
     assert count("no2") - before_no2 == 1
+
+
+def test_record_drift_sets_gauges_and_nan_for_missing_statistics() -> None:
+    metrics.record_drift("pm25", psi=0.12, z=1.5, breached=True)
+    metrics.record_drift("so2", psi=None, z=None, breached=False)
+
+    def value(name: str, feature: str) -> float | None:
+        return REGISTRY.get_sample_value(name, {"feature": feature})
+
+    assert value("aerocast_drift_psi", "pm25") == pytest.approx(0.12)
+    assert value("aerocast_drift_z", "pm25") == pytest.approx(1.5)
+    assert value("aerocast_drift_breached", "pm25") == 1.0
+    assert math.isnan(cast_float(value("aerocast_drift_psi", "so2")))
+    assert math.isnan(cast_float(value("aerocast_drift_z", "so2")))
+    assert value("aerocast_drift_breached", "so2") == 0.0
+
+
+def cast_float(value: float | None) -> float:
+    assert value is not None
+    return value

@@ -14,7 +14,8 @@ import numpy.typing as npt
 
 from aerocast.api.errors import ValidationFailedError
 from aerocast.core.aqi import band_for
-from aerocast.core.registry import ModelRegistry, Scaler
+from aerocast.core.registry import ModelRegistry
+from aerocast.core.scaler import Scaler
 from aerocast.monitor.logging import get_logger
 from aerocast.monitor.metrics import INFERENCE_DURATION
 
