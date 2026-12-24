@@ -2,12 +2,12 @@
 
 ## Current state
 
-- **Branch:** `feat/phase-7-deploy`, last subphase 7.3. PR #6 open
+- **Branch:** `feat/phase-7-deploy`, last subphase 7.4. PR #6 open
 - **PRs:** #1 (Phase 2) and #2 (Phase 3) merged into main 2026-12-20 (merge commits `fc87b69`, `175797d`); #3 (Phase 4) merged 2026-12-23 (`5ce9d10`); #4 (Phase 5) merged 2026-12-24 (`964a508`); #5 (Phase 6) merged 2026-12-24 (`9c71438`)
-- **Tests:** 782 passing (1 skipped by design)
+- **Tests:** 788 passing (1 skipped by design)
 - **`validate`:** green, image 336.6 MB
 - **Blocked:** nothing until 7.7, which needs your accounts and secrets
-- **Next:** 7.4 (`deploy.yml`). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
+- **Next:** 7.5 (`daily.yml` and `backfill.yml`). Slot 3 (location 6924) has been dark since 2026-12-15, so every live forecast is refused (D14) until it returns
 
 ## Audit 2026-12-19 and remediation track
 
@@ -623,12 +623,14 @@ Files: `scripts/smoke_check.py`, `tests/unit/test_smoke_check.py`
 Tests (written first): `test_smoke_ready_retries_until_200`, `test_smoke_ready_timeout_exits_nonzero`, `test_smoke_version_mismatch_exits_nonzero`, `test_smoke_success_exits_zero`
 Verification: against the local stack it exits 0; with a wrong manifest it exits 1.
 
-**Done (2026-12-24, this commit):** `scripts/smoke_check.py` (`main(argv) -> int`): `wait_until_ready` polls `/ready` (a connection error or any non-200 is "not yet"; at least one attempt even with a zero timeout) until 200 or the bound, then `served_version` reads `/model-info` `version` and compares it with the manifest's `model_version`, read through `fetch_model.load_manifest`. Exit 0 when ready and serving the pinned model; 1 when not ready in time, `/model-info` fails, or the versions differ, with one `SMOKE CHECK FAILED:` line on stderr; 2 when the manifest cannot be read. A trailing slash on `--url` is dropped. The two smoke acceptance tests join `tests/unit/test_phase7_acceptance.py`. Beyond the planned tests: `test_smoke_model_info_error_exits_nonzero`, `test_smoke_unreadable_manifest_exits_two`, `test_smoke_strips_trailing_slash_from_url`. 9 new tests. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`): against the stack it printed "smoke check passed: http://127.0.0.1:8774 is ready and serves model 1.0.0" and exited 0; with a manifest pinning 9.9.9 it exited 1 with "serves model 1.0.0, but wrong_manifest.json pins 9.9.9"; against a closed port it exited 1 after its 3 s bound with the connection error named.
+**Done (2026-12-24, d7c06db):** `scripts/smoke_check.py` (`main(argv) -> int`): `wait_until_ready` polls `/ready` (a connection error or any non-200 is "not yet"; at least one attempt even with a zero timeout) until 200 or the bound, then `served_version` reads `/model-info` `version` and compares it with the manifest's `model_version`, read through `fetch_model.load_manifest`. Exit 0 when ready and serving the pinned model; 1 when not ready in time, `/model-info` fails, or the versions differ, with one `SMOKE CHECK FAILED:` line on stderr; 2 when the manifest cannot be read. A trailing slash on `--url` is dropped. The two smoke acceptance tests join `tests/unit/test_phase7_acceptance.py`. Beyond the planned tests: `test_smoke_model_info_error_exits_nonzero`, `test_smoke_unreadable_manifest_exits_two`, `test_smoke_strips_trailing_slash_from_url`. 9 new tests. Real check (uvicorn on the real model, throwaway `postgres:16-alpine` and `redis:7-alpine`): against the stack it printed "smoke check passed: http://127.0.0.1:8774 is ready and serves model 1.0.0" and exited 0; with a manifest pinning 9.9.9 it exited 1 with "serves model 1.0.0, but wrong_manifest.json pins 9.9.9"; against a closed port it exited 1 after its 3 s bound with the connection error named.
 
 ### Phase 7.4: `deploy.yml`
 Goal: When `ci` succeeds on `main`, `flyctl deploy --remote-only` runs, then the smoke check against `secrets.AEROCAST_URL`; the workflow fails if the smoke check does. Rollback (`flyctl releases rollback`) is in the runbook.
 Files: `.github/workflows/deploy.yml`, `tests/unit/test_workflows.py`
 Tests (written first): `test_deploy_triggers_only_on_ci_success_on_main`, `test_deploy_runs_smoke_check_after_flyctl_deploy`, `test_deploy_uses_secrets_not_literals`
+
+**Done (2026-12-24, this commit):** `.github/workflows/deploy.yml`: triggered only by `workflow_run` of `ci` (completed, branch `main`), and the job runs only when that run succeeded for a push, never for a pull request's run; concurrency group `deploy` that never cancels a running deploy; `contents: read`. Steps: checkout of `workflow_run.head_sha` (the commit CI tested), `superfly/flyctl-actions/setup-flyctl` pinned to tag 1.5's commit `fc53c09`, `flyctl deploy --remote-only` with `FLY_API_TOKEN` from secrets, then Python 3.12, `pip install httpx pydantic -c requirements.txt` (the smoke check's two dependencies, pinned by the lock file, without onnxruntime), and `scripts/smoke_check.py --url "$AEROCAST_URL"` from secrets. New `tests/unit/test_workflows.py`; beyond the planned tests: `test_deploy_checks_out_the_commit_ci_tested`, `test_deploy_never_cancels_a_running_deploy`, `test_third_party_actions_are_pinned_to_a_commit`. 6 new tests. Real check: `rhysd/actionlint` over `.github/workflows/` exited 0 with no findings; the smoke step's install, rehearsed in a clean Python 3.12 venv, resolved httpx 0.28.1 and pydantic 2.13.5 and ran the script (exit 1 against a closed port, as it should). The deploy itself runs once PR #6 merges and the secrets exist (7.7).
 
 ### Phase 7.5: `daily.yml` and `backfill.yml`
 **Amended (audit 2026-12-19, F11):** a failure opens a GitHub issue (refined: one open issue per outage).

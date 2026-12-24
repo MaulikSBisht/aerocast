@@ -19,7 +19,7 @@ Prometheus/Grafana, deployed on Fly.io, refreshed daily by a GitHub Actions cron
 | 4 | Data flow: OpenAQ client, /internal/ingest, /internal/forecast, /forecast, /forecast/history | DONE; PR #3 merged 23 Dec (`5ce9d10`) |
 | 5 | Redis cache keyed by run_id + all Prometheus metrics | DONE; PR #4 merged 24 Dec (`964a508`) |
 | 6 | Drift: PSI + KS, /internal/drift | DONE (24 Dec); PR #5 merged (`9c71438`) |
-| 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | IN PROGRESS (7.1-7.3 done) |
+| 7 | Deploy: fly.toml, deploy.yml with smoke check, daily.yml cron, Grafana | IN PROGRESS (7.1-7.4 done) |
 | 8 | Measure: Locust runs, real README numbers, 5 ADRs, PROJECT_GUIDE.md | NOT STARTED |
 
 Verified 15 Dec 2026:
@@ -98,3 +98,4 @@ Verified 15 Dec 2026:
 - 24 Dec 2026: PR #5 merged (9c71438). Phase 7 planned: CO left out of the drift alert under v1, metrics via Fly managed Prometheus (user decisions). 7.1 done: bare postgresql:// URLs accepted, fly.toml; the image ran its release command and served /ready on throwaway Postgres/Redis at 98 MiB. 765 tests. Next: 7.2.
 - 24 Dec 2026: 7.2 done: drift gauges reseeded at startup from the latest stored run (equal to psql after a restart); alembic -x url now also accepts a bare postgresql:// URL. 773 tests. Next: 7.3.
 - 24 Dec 2026: 7.3 done: scripts/smoke_check.py (tier 4); exits 0 on the local stack, 1 on a wrong manifest or a dead URL. 782 tests. Next: 7.4.
+- 24 Dec 2026: 7.4 done: deploy.yml (CI success on main -> flyctl deploy -> smoke check); actionlint clean. 788 tests. Next: 7.5.
